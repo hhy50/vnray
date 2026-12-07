@@ -10,15 +10,21 @@ import (
 	"github.com/hhy50/vnray/internal/store"
 )
 
-// testBindings 在临时目录开一个 sqlite 库并包成绑定表门面，测试结束自动关闭。
-func testBindings(t *testing.T) *access.Bindings {
+// testAccess 把客户端记录与接入密钥两个窄门面绑在一起，便于测试按生产方式装配。
+type testAccess struct {
+	*access.Clients
+	*access.AuthKeys
+}
+
+// testBindings 在临时目录开一个 sqlite 库并建好客户端与密钥门面，测试结束自动关闭。
+func testBindings(t *testing.T) *testAccess {
 	t.Helper()
 	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return access.NewBindings(st)
+	return &testAccess{Clients: access.NewClients(st), AuthKeys: access.NewAuthKeys(st)}
 }
 
 // authKeySeed 是 verifyKey 用例的一条种子密钥。
@@ -34,7 +40,7 @@ func TestVerifyKeyScopedKeys(t *testing.T) {
 				t.Fatalf("seed auth key %q: %v", k.key, err)
 			}
 		}
-		return &ConnectorService{authKey: shared, bindings: b}
+		return &ConnectorService{authKey: shared, clients: b.Clients, authKeys: b.AuthKeys}
 	}
 
 	for _, tt := range []struct {

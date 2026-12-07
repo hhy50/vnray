@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"io"
 	"net"
 	"net/http"
@@ -124,15 +125,15 @@ func runVlessPlugin(t *testing.T, useTLS bool, exercise func(net.Conn)) {
 
 	// v2ray 插件的 vless 入站：启用 + uuid 路由（uuid 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := access.NewBindings(st)
+	bindings := access.NewUsers(st)
 	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, nil))
-	bindings.Watch(func(c access.UserChange) {
+	bindings.Watch(func(c eventbus.UserEvent) {
 		p, err := plugins.Get("v2ray")
 		if err != nil {
 			return
 		}
 		if syncer, ok := p.(plugin.UserSyncer); ok {
-			syncer.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+			syncer.SyncUser(c)
 		}
 	})
 	if err := plugins.Start(context.Background()); err != nil {

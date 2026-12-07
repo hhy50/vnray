@@ -29,7 +29,7 @@ func (*canceledConfigSession) CloseChan() <-chan struct{} { return nil }
 
 func TestClientConfigPushCancelsSnapshotRead(t *testing.T) {
 	st := &canceledClientStore{entered: make(chan struct{})}
-	bindings := NewBindings(st)
+	bindings := NewClients(st)
 	client := transport.NewSession(&canceledConfigSession{}, "test", protocol.ClientInfo{Name: "test"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -62,7 +62,7 @@ func (s *failedClientConfigStore) GetClient(context.Context, string) (store.Clie
 
 func TestClientConfigReadFailurePreservesConcurrency(t *testing.T) {
 	want := errors.New("database unavailable")
-	bindings := NewBindings(&failedClientConfigStore{err: want})
+	bindings := NewClients(&failedClientConfigStore{err: want})
 	client := transport.NewSession(&canceledConfigSession{}, "test", protocol.ClientInfo{Name: "test"})
 	client.SetClientConcurrency(7)
 	if err := bindings.PushClientConfigContext(context.Background(), client); !errors.Is(err, want) {

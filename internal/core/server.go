@@ -64,19 +64,21 @@ func newServerApp(instance *Instance, st store.Store) *serverApp {
 
 // newBindings 打开用户绑定表（user_key → 客户端名，持久层由 storage 配置决定）；
 // 管理面与用户注册表共用同一份。
-func newBindings(st store.Store) *access.Bindings {
-	return access.NewBindings(st)
+func newUsers(st store.Store) *access.Users {
+	return access.NewUsers(st)
 }
 
 // newAdminService 管理面服务；admin.enabled 为 false 时返回 nil（装配时跳过）。
 // 管理库打不开视为装配失败：管理台是运维入口，带病启动不如显式报错。
-func newAdminService(cfg *config.Server, sessions *transport.SessionManager, bindings *access.Bindings, plugins *plugin.Manager, st store.Store, pm *portmap.Manager, settings admin.ServiceSettings, rules admin.RuleSettings, monitoring admin.MonitoringReader) (*admin.AdminService, error) {
+func newAdminService(cfg *config.Server, sessions *transport.SessionManager, users *access.Users, clients *access.Clients, authKeys *access.AuthKeys, plugins *plugin.Manager, st store.Store, pm *portmap.Manager, settings admin.ServiceSettings, rules admin.RuleSettings, monitoring admin.MonitoringReader) (*admin.AdminService, error) {
 	if !cfg.Admin.Enabled {
 		return nil, nil
 	}
 	return admin.NewAdminService(cfg.Admin.Addr(), sessions, admin.AdminOptions{
 		Version:  version,
-		Bindings: bindings,
+		Users:    users,
+		Clients:  clients,
+		AuthKeys: authKeys,
 		Plugins:  plugins,
 		PortMaps: pm,
 		Listen:   cfg.Server.Listen,
@@ -140,8 +142,10 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 	metrics.SetEnabled(settings.MetricsEnabled)
 	// 用户出站规则同样先解析：数据面按规则名判定，管理台经同一实例读写。
 	rules := loadRuleSet(appctx, st)
-	bindings := newBindings(st)
-	if err := bindings.ReloadAuthKeys(appctx); err != nil {
+	users := newUsers(st)
+	clients := access.NewClients(st)
+	authKeys := access.NewAuthKeys(st)
+	if err := authKeys.ReloadAuthKeys(appctx); err != nil {
 		return nil, err
 	}
 	limits := ratelimit.NewRegistry()
@@ -154,16 +158,16 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 	// 本机出口登记随开关：启用登记、停用移除（保留流量）。
 	{
 		ctx, cancel := context.WithTimeout(appctx, applyTimeout)
-		syncLocalClient(ctx, st, bindings, settings.ServerProxy.Enabled)
+		syncLocalClient(ctx, st, clients, settings.ServerProxy.Enabled)
 		cancel()
 	}
 	userInbound := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{
-		Events: sessions, Bindings: bindings,
+		Events: sessions, Bindings: users,
 		Clients: sessions, SessionConfig: sessionConfigFromSettings(settings.Session),
 	})
-	v2ray := inbound.NewV2RayPlugin(st, bindings, exits, limits)
+	v2ray := inbound.NewV2RayPlugin(st, users, exits, limits)
 	v2ray.SetRules(rules)
-	ss := inbound.NewSSPlugin(st, bindings, exits, limits)
+	ss := inbound.NewSSPlugin(st, users, exits, limits)
 	ss.SetRules(rules)
 	plugins := plugin.NewRegistry(appctx,
 		v2ray,
@@ -173,11 +177,11 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 	)
 	plugins.SetTraffic(meter)
 	// 用户表是唯一写口：限速推给注册表，凭据路由推给各入站插件（按类型过滤）。
-	bindings.Watch(func(c access.UserChange) {
+	users.Watch(func(c eventbus.UserEvent) {
 		propagateUserChange(c, limits, plugins, meter)
 	})
 	// 客户端与插件变更尚无运行时消费者，监听器先落结构化日志，作为统一分发点。
-	bindings.WatchClient(func(c eventbus.ClientEvent) {
+	clients.WatchClient(func(c eventbus.ClientEvent) {
 		logging.Info("core: client binding changed", "client", c.Key, "deleted", c.Deleted)
 	})
 	plugins.WatchPlugins(func(e eventbus.PluginEvent) {
@@ -195,11 +199,11 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 			_ = monitoring.Drain(context.Background())
 		}
 	}()
-	bindings.Watch(func(access.UserChange) { monitoring.InvalidateUsers() })
-	svc := NewConnectorServiceWith(cfg, sessions, bindings, limits,
+	users.Watch(func(eventbus.UserEvent) { monitoring.InvalidateUsers() })
+	svc := NewConnectorServiceWith(cfg, sessions, clients, limits,
 		tcp.WithSessionConfig(sessionConfigFromSettings(settings.Session)))
 	svc.ApplyHeartbeat(heartbeatIntervalOf(settings.Heartbeat), settings.Heartbeat.Timeout.Std())
-	svc.SetBindings(bindings)
+	svc.SetBindings(clients, authKeys)
 	svc.SetExitResolver(exits)
 	svc.SetTraffic(meter)
 	svc.SetRules(rules)
@@ -207,12 +211,12 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 	portmaps := portmap.NewManager(appctx, sessions, st, meter, limits)
 	meter.SetFlushInterval(settings.TrafficFlushInterval.Std())
 	applyStartupLogging(cfg, settings)
-	runtimeCfg := newServiceConfig(st, svc, meter, exits, bindings, settings)
+	runtimeCfg := newServiceConfig(st, svc, meter, exits, clients, settings)
 	runtimeCfg.monitor = monitoring
 	runtimeCfg.setSessionConfigApplier(plugins)
 	// vless 的 TLS 参数存在服务端配置表里，插件经这一个写口读写。
 	plugins.SetVLESSTLS(runtimeCfg)
-	webAdmin, err := newAdminService(cfg, sessions, bindings, plugins, st, portmaps, runtimeCfg, rules, monitoring)
+	webAdmin, err := newAdminService(cfg, sessions, users, clients, authKeys, plugins, st, portmaps, runtimeCfg, rules, monitoring)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +238,7 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 
 // propagateUserChange 把一条用户变更分发给运行时消费者：限速注册表与流量记账器
 // （各类用户都限速、都计数）以及全部实现了 UserSyncer 的插件（各自按类型过滤）。
-func propagateUserChange(c access.UserChange, limits *ratelimit.Registry, plugins *plugin.Manager, meter *traffic.Meter) {
+func propagateUserChange(c eventbus.UserEvent, limits *ratelimit.Registry, plugins *plugin.Manager, meter *traffic.Meter) {
 	id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
 	if c.Deleted {
 		limits.Forget(id)
@@ -247,7 +251,7 @@ func propagateUserChange(c access.UserChange, limits *ratelimit.Registry, plugin
 		}
 		limits.Apply(id, c.Config.UpLimit, c.Config.DownLimit)
 	}
-	plugins.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+	plugins.SyncUser(c)
 }
 
 type userSeedStore interface {

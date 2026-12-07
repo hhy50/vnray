@@ -93,9 +93,9 @@ type serviceConfig struct {
 	svc      *ConnectorService
 	meter    *traffic.Meter
 	sessions sessionConfigApplier
-	// resolver 与 bindings 用于热改本机出口：原子换 local 出口、增删 client_bindings 行。
+	// resolver 与 clients 用于热改本机出口：原子换 local 出口、增删 client_bindings 行。
 	resolver *exitResolver
-	bindings *access.Bindings
+	clients  *access.Clients
 }
 
 type sessionConfigApplier interface {
@@ -103,17 +103,17 @@ type sessionConfigApplier interface {
 }
 
 // newServiceConfig 构造分发中心；initial 是启动解析出的生效值。
-func newServiceConfig(st store.Store, svc *ConnectorService, meter *traffic.Meter, resolver *exitResolver, bindings *access.Bindings, initial config.ServiceSettings) *serviceConfig {
+func newServiceConfig(st store.Store, svc *ConnectorService, meter *traffic.Meter, resolver *exitResolver, clients *access.Clients, initial config.ServiceSettings) *serviceConfig {
 	svc.ApplyTransportEncryption(initial.TransportEncryption)
 	metrics.SetEnabled(initial.MetricsEnabled)
 	initial = cloneServiceSettings(initial)
-	if bindings != nil {
-		bindings.SetGlobalClientConfig(initial.GlobalClient)
+	if clients != nil {
+		clients.SetGlobalClientConfig(initial.GlobalClient)
 		svc.sessions.ClientReady = func(client *transport.Session) error {
-			return bindings.PushClientConfig(svc.context(), client)
+			return clients.PushClientConfig(svc.context(), client)
 		}
 	}
-	c := &serviceConfig{settings: st, svc: svc, meter: meter, resolver: resolver, bindings: bindings}
+	c := &serviceConfig{settings: st, svc: svc, meter: meter, resolver: resolver, clients: clients}
 	c.cur.Store(&initial)
 	return c
 }
@@ -259,13 +259,13 @@ func (c *serviceConfig) dispatch(ctx context.Context, next config.ServiceSetting
 	}
 	c.applyServerProxy(ctx, next.ServerProxy, local)
 	c.cur.Store(&next)
-	if c.bindings != nil && globalChanged {
-		c.bindings.SetGlobalClientConfig(next.GlobalClient)
+	if c.clients != nil && globalChanged {
+		c.clients.SetGlobalClientConfig(next.GlobalClient)
 	}
 }
 
 func (c *serviceConfig) pushClientConfigs(ctx context.Context) {
-	if c.bindings == nil {
+	if c.clients == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), applyTimeout)
@@ -274,7 +274,7 @@ func (c *serviceConfig) pushClientConfigs(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := c.bindings.PushClientConfigContext(ctx, client); err != nil {
+		if err := c.clients.PushClientConfigContext(ctx, client); err != nil {
 			logging.Warn("service settings: push client config failed", "client", client.Info().ClientKey(), "err", err)
 		}
 	}
@@ -288,5 +288,5 @@ func (c *serviceConfig) applyServerProxy(ctx context.Context, sp config.ServerPr
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), applyTimeout)
 	defer cancel()
-	syncLocalClient(ctx, c.settings, c.bindings, sp.Enabled)
+	syncLocalClient(ctx, c.settings, c.clients, sp.Enabled)
 }

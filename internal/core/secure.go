@@ -33,8 +33,8 @@ func (s *ConnectorService) upgradeConnection(ctx context.Context, raw net.Conn) 
 }
 
 func (s *ConnectorService) lookupTransportKey(ctx context.Context, id authkey.ID) (authkey.Key, error) {
-	if s.bindings != nil {
-		key, configured, err := s.bindings.LookupTransportKey(ctx, id)
+	if s.authKeys != nil {
+		key, configured, err := s.authKeys.LookupTransportKey(ctx, id)
 		if err != nil || configured {
 			return key, err
 		}

@@ -36,15 +36,18 @@ type ConnectorService struct {
 	pingWG          sync.WaitGroup
 	// traffic 由装配层注入；为 nil 时不落库流量。
 	traffic *traffic.Meter
-	// bindings 是客户端记录、上报快照与接入密钥的唯一入口；nil 时握手不带日志级别
-	// 与下发快照、不持久化上报快照、按配置文件密钥校验。
-	bindings *access.Bindings
+	// clients 与 authKeys 是客户端记录、上报快照与接入密钥的入口；为 nil 时握手不带
+	// 日志级别与下发快照、不持久化上报快照、按配置文件密钥校验。
+	clients  *access.Clients
+	authKeys *access.AuthKeys
 	// rules 是用户出站规则表；nil 时不做规则判定。
 	rules *ruleSet
 }
 
-// SetBindings 注入访问服务；须在 Start 前调用。
-func (s *ConnectorService) SetBindings(bindings *access.Bindings) { s.bindings = bindings }
+// SetBindings 注入客户端记录与接入密钥访问服务；须在 Start 前调用。
+func (s *ConnectorService) SetBindings(clients *access.Clients, authKeys *access.AuthKeys) {
+	s.clients, s.authKeys = clients, authKeys
+}
 
 // SetRules 注入用户出站规则表；须在 Start 前调用，nil 表示不做规则判定。
 func (s *ConnectorService) SetRules(rules *ruleSet) {
@@ -89,20 +92,22 @@ func (s *ConnectorService) SetTraffic(m *traffic.Meter) {
 }
 
 // NewConnectorServiceWith 创建数据面服务；sessions 为会话管理器（登记与查询入口），
-// users 为 nil 时拒绝用户接入，limits 为 nil 时不启用限速。opts 供测试注入多路复用参数。
+// clients 是客户端记录与上报快照入口，nil 表示握手不带日志级别与下发快照；
+// 接入密钥另经 SetBindings 注入，limits 为 nil 时不启用限速。opts 供测试注入多路复用参数。
 // 心跳初始为内置默认策略（启用、5s/3s），由装配层按运行时服务配置经 ApplyHeartbeat 覆盖。
-func NewConnectorServiceWith(cfg *config.Server, sessions *transport.SessionManager, bindings *access.Bindings, limits *ratelimit.Registry, opts ...tcp.Option) *ConnectorService {
+func NewConnectorServiceWith(cfg *config.Server, sessions *transport.SessionManager, clients *access.Clients, limits *ratelimit.Registry, opts ...tcp.Option) *ConnectorService {
 	s := &ConnectorService{
 		sessions:        sessions,
 		limits:          limits,
 		authKey:         cfg.Server.Auth.Key,
+		clients:         clients,
 		heartbeatReload: make(chan struct{}, 1),
 	}
 	hb := config.DefaultHeartbeat()
 	s.ApplyTransportEncryption(true)
 	s.heartbeat.Store(&HeartbeatOptions{Interval: hb.Interval.Std(), Timeout: hb.Timeout.Std()})
 	// exits 默认为会话管理器（仅远程会话）；装配层可经 SetExitResolver 附带本机出口。
-	if bindings != nil {
+	if clients != nil {
 		s.hub = &forwardHub{exits: sessions, limits: limits}
 	}
 	// 认证与流处理是业务决策，注入给管理器；登记/注销/索引由管理器负责。

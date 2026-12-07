@@ -63,8 +63,8 @@ func (s *AdminService) clientOptions(r *http.Request) []apiClientOption {
 		seen[name] = true
 		out = append(out, apiClientOption{Name: name, Label: msg(r, msgClientLabelOnline, name)})
 	}
-	if s.opts.Bindings != nil {
-		for _, cb := range s.opts.Bindings.ClientSnapshot(r.Context()) {
+	if s.opts.Clients != nil {
+		for _, cb := range s.opts.Clients.ClientSnapshot(r.Context()) {
 			if seen[cb.Key] {
 				continue
 			}

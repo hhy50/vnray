@@ -2,7 +2,7 @@ package inbound
 
 // v2ray 插件：VMess 与 VLESS 两个入站共用一个插件实例，各占一个监听端口。
 // uuid 路由与其限速配置存于 vn_user_bindings 表（protocol = vmess / vless），经注入的
-// access.Bindings 读取；插件自身的启停状态与端口留在 vn_plugin 表。
+// access.Users 读取；插件自身的启停状态与端口留在 vn_plugin 表。
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/plugin"
@@ -60,7 +61,7 @@ type UUIDRoute struct {
 type V2RayPlugin struct {
 	runtime  plugin.Runtime
 	store    store.Store
-	bindings *access.Bindings
+	bindings *access.Users
 	rules    RuleEvaluator
 	exits    transport.ExitResolver
 	limits   *ratelimit.Registry
@@ -92,7 +93,7 @@ func (p *V2RayPlugin) BindDrainGate(g *plugin.DrainGate) { p.runtime.BindDrainGa
 func (p *V2RayPlugin) SetVLESSTLSStore(s plugin.VLESSTLSStore) { p.tlsStore = s }
 
 // NewV2RayPlugin 创建由装配层注入依赖的 VMess/VLESS 插件。
-func NewV2RayPlugin(st store.Store, bindings *access.Bindings, exits transport.ExitResolver, limits *ratelimit.Registry) *V2RayPlugin {
+func NewV2RayPlugin(st store.Store, bindings *access.Users, exits transport.ExitResolver, limits *ratelimit.Registry) *V2RayPlugin {
 	p := &V2RayPlugin{store: st, bindings: bindings, exits: exits, limits: limits, runtime: plugin.NewRuntime(),
 		routes: make(map[store.Protocol]*sync.Map, len(uuidSlots))}
 	for _, slot := range uuidSlots {
@@ -180,22 +181,22 @@ func (p *V2RayPlugin) tlsInfo() *plugin.TLSInfo {
 //
 // 协议是用户身份的一部分，同一个 key 可以同时存在于 vmess 与 vless 两行，因此这里
 // 只动该协议自己的验证器：往另一侧增删都会破坏另一行用户的接入。
-func (p *V2RayPlugin) SyncUser(proto store.Protocol, key, client string, status store.UserStatus, deleted bool) {
-	in := p.inbound(proto)
+func (p *V2RayPlugin) SyncUser(e eventbus.UserEvent) {
+	in := p.inbound(e.Protocol)
 	if in == nil {
 		return
 	}
 	// 停用与删除都表示"这个 uuid 不该再能被认证"，对验证器而言动作相同：摘掉。
-	if deleted || status != store.UserEnabled {
-		in.validator.Remove(key)
-		p.routes[in.proto].Delete(key)
+	if e.Deleted || e.Status != store.UserEnabled {
+		in.validator.Remove(e.Key)
+		p.routes[in.proto].Delete(e.Key)
 		return
 	}
-	if err := in.validator.Add(key, client); err != nil {
-		logging.Warn("v2ray: sync uuid user failed", "protocol", proto, "uuid", key, "err", err)
+	if err := in.validator.Add(e.Key, e.Client); err != nil {
+		logging.Warn("v2ray: sync uuid user failed", "protocol", e.Protocol, "uuid", e.Key, "err", err)
 		return
 	}
-	p.routes[in.proto].Store(key, client)
+	p.routes[in.proto].Store(e.Key, e.Client)
 }
 
 // Restore 恢复持久化状态，配置或监听失败时返回错误。

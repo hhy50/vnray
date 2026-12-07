@@ -45,7 +45,7 @@ func TestUpdateUserKeepsConcurrentFieldEdits(t *testing.T) {
 			Client: "edge", Status: store.UserEnabled},
 		found: true, delay: 2 * time.Millisecond,
 	}
-	b := NewBindings(st)
+	b := NewUsers(st)
 
 	edits := []func(*store.UserBinding){
 		func(u *store.UserBinding) { u.Config.UpLimit = 1 << 20 },
@@ -87,7 +87,7 @@ func TestUpdateUserRejectsMutateError(t *testing.T) {
 			Client: "edge", Status: store.UserEnabled},
 		found: true,
 	}
-	b := NewBindings(st)
+	b := NewUsers(st)
 	want := fmt.Errorf("nope")
 	if _, err := b.UpdateUser(context.Background(), store.ProtocolSS, "bob", func(*store.UserBinding) error { return want }); err != want {
 		t.Fatalf("want mutate error, got %v", err)

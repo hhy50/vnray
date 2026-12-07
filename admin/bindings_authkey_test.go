@@ -9,19 +9,19 @@ import (
 	"github.com/hhy50/vnray/internal/store"
 )
 
-// newTestBindings 打开一套走临时 sqlite 的绑定表门面。
-func newTestBindings(t *testing.T) *access.Bindings {
+// newTestAuthKeys 打开一套走临时 sqlite 的接入密钥表。
+func newTestAuthKeys(t *testing.T) *access.AuthKeys {
 	t.Helper()
 	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return access.NewBindings(st)
+	return access.NewAuthKeys(st)
 }
 
 // mustAuthKey 写入一条密钥，失败即终止用例。
-func mustAuthKey(t *testing.T, b *access.Bindings, key, scope string) {
+func mustAuthKey(t *testing.T, b *access.AuthKeys, key, scope string) {
 	t.Helper()
 	if err := b.SetAuthKey(context.Background(), key, scope); err != nil {
 		t.Fatalf("set auth key %q scope %q: %v", key, scope, err)
@@ -31,7 +31,7 @@ func mustAuthKey(t *testing.T, b *access.Bindings, key, scope string) {
 // TestBindingsAuthKeys 覆盖密钥镜像的增删改查与校验：upsert 按密钥、删除幂等、
 // 快照有序、短密钥与坏范围被拒。
 func TestBindingsAuthKeys(t *testing.T) {
-	b := newTestBindings(t)
+	b := newTestAuthKeys(t)
 
 	if err := b.SetAuthKey(context.Background(), "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=", "*"); err != nil {
 		t.Fatalf("set auth key: %v", err)
@@ -80,7 +80,7 @@ func TestBindingsAuthKeys(t *testing.T) {
 
 // TestMatchClientAuthKey 覆盖范围匹配语义：全量、分组、精确名与未配置。
 func TestMatchClientAuthKey(t *testing.T) {
-	b := newTestBindings(t)
+	b := newTestAuthKeys(t)
 
 	// 表为空：configured=false，调用方回退旧校验路径。
 	if configured, ok := b.MatchClientAuthKey(context.Background(), "any:here", "whatever"); configured || ok {

@@ -18,7 +18,7 @@ func TestUserCacheTTLAndInvalidation(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	ctx := context.Background()
 
 	if err := b.SaveUser(context.Background(), store.UserBinding{Key: "alice", Protocol: store.ProtocolVMESS,

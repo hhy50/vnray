@@ -23,7 +23,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewClients(st)
 	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), b, limits)
-	svc.SetBindings(b)
+	svc.SetBindings(b, nil)
 	initial := config.DefaultServiceSettings()
 	initial.Heartbeat.Enabled = false
 	initial.GlobalClient = config.GlobalClientSettings{
@@ -171,7 +171,7 @@ func TestClientResolvesPushedLayers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewClients(st)
 	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.9"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestClientResolvesPushedLayers(t *testing.T) {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), b, limits)
-	svc.SetBindings(b)
+	svc.SetBindings(b, nil)
 	initial := config.DefaultServiceSettings()
 	initial.Heartbeat.Enabled = false
 	initial.GlobalClient = config.GlobalClientSettings{

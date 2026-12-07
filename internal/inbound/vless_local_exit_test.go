@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
@@ -163,7 +164,7 @@ func TestVLESSLocalExitRelay(t *testing.T) {
 	const uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
 	local := newRecordingExit()
 	p, port := startVLESSInbound(t, &stubExitResolver{local: local})
-	p.SyncUser(store.ProtocolVLESS, uuid, transport.LocalClientName, store.UserEnabled, false)
+	p.SyncUser(eventbus.UserEvent{Protocol: store.ProtocolVLESS, Key: uuid, Client: transport.LocalClientName, Status: store.UserEnabled})
 
 	conn := dialVLESS(t, port, uuid, "example.com", 443)
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
@@ -213,7 +214,7 @@ func TestVLESSLocalExitRelay(t *testing.T) {
 func TestVLESSLocalExitDisabledClosesConn(t *testing.T) {
 	const uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
 	p, port := startVLESSInbound(t, &stubExitResolver{})
-	p.SyncUser(store.ProtocolVLESS, uuid, transport.LocalClientName, store.UserEnabled, false)
+	p.SyncUser(eventbus.UserEvent{Protocol: store.ProtocolVLESS, Key: uuid, Client: transport.LocalClientName, Status: store.UserEnabled})
 
 	conn := dialVLESS(t, port, uuid, "example.com", 443)
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))

@@ -124,12 +124,12 @@ type testPlane struct {
 }
 
 // startPlane 起客户端与用户的独立监听并登记收尾。
-func startPlane(t *testing.T, popts planeOptions, registry *access.Bindings) *testPlane {
+func startPlane(t *testing.T, popts planeOptions, registry *access.Users, clients *access.Clients) *testPlane {
 	t.Helper()
 
 	mgr := transport.NewSessionManager()
 	plane := core.NewConnectorServiceWith(
-		testServerConfig(popts.authKey), mgr, registry, popts.limits,
+		testServerConfig(popts.authKey), mgr, clients, popts.limits,
 		tcp.WithSessionConfig(popts.sessionConfig),
 		tcp.WithMuxer(popts.muxer),
 	)
@@ -215,7 +215,7 @@ func newProxyHarnessWith(t *testing.T, dispatcher dispatch.Dispatcher, handler h
 
 	// 端口交给内核分配：服务在 Start 之后回读真实端口，
 	// 不必用"先占端口再释放"那种带竞争窗口的写法。
-	plane := startPlane(t, popts, newUserBindings(t, map[string]string{limitedUserKey: "default:c1"}))
+	plane := startPlane(t, popts, newUserBindings(t, map[string]string{limitedUserKey: "default:c1"}), newTestClients(t))
 	h.sessions = plane.sessions
 	h.addr = plane.userAddr
 
@@ -403,7 +403,7 @@ func TestUserForwardDownload(t *testing.T) {
 		"1m":    "default:c1",
 		"100k":  "default:c1",
 	})
-	plane := startPlane(t, planeOptions{authKey: testAuthKey, limits: limits}, registry)
+	plane := startPlane(t, planeOptions{authKey: testAuthKey, limits: limits}, registry, newTestClients(t))
 	mgr := plane.sessions
 
 	origin := httptest.NewServer(handler)
@@ -619,7 +619,7 @@ func TestAuthHandshake(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plane := startPlane(t, planeOptions{authKey: tc.serverKey}, nil)
+			plane := startPlane(t, planeOptions{authKey: tc.serverKey}, nil, newTestClients(t))
 
 			agent, err := client.Dial(plane.Addr(), directDispatcher(), client.DialOptions{
 				Auth: client.AuthOptions{Key: tc.clientKey},

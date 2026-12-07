@@ -11,7 +11,7 @@ import (
 // resolveAccount 解析一次用户记录供整条连接复用。未注入绑定表或认证后记录已消失时
 // 返回只带身份的占位值：零值状态即停用，规则判定按"未启用"处理，无限速/无规则时
 // 保持原有放行行为。
-func resolveAccount(bindings *access.Bindings, ctx context.Context, p store.Protocol, key, client string) store.UserBinding {
+func resolveAccount(bindings *access.Users, ctx context.Context, p store.Protocol, key, client string) store.UserBinding {
 	if bindings != nil {
 		if u, ok := bindings.LookupUser(ctx, p, key); ok {
 			return u

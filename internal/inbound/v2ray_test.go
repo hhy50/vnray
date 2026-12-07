@@ -16,6 +16,7 @@ import (
 
 	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/internal/plugin"
@@ -48,13 +49,13 @@ type uuidAPI interface {
 
 // newTestPlugin 装配一个只依赖绑定表与插件状态库的 v2ray 插件（不监听端口），
 // 并复现 core 装配层的那条观察者：用户表变更推给对应协议的验证器。
-func newTestPlugin(t *testing.T) (uuidAPI, *access.Bindings) {
+func newTestPlugin(t *testing.T) (uuidAPI, *access.Users) {
 	t.Helper()
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	limits := ratelimit.NewRegistry()
 	mgr := newTestManager(st, b, nil, limits)
-	b.Watch(func(c access.UserChange) {
+	b.Watch(func(c eventbus.UserEvent) {
 		id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
 		if c.Deleted {
 			limits.Forget(id)
@@ -66,7 +67,7 @@ func newTestPlugin(t *testing.T) (uuidAPI, *access.Bindings) {
 			return
 		}
 		if s, ok := p.(plugin.UserSyncer); ok {
-			s.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+			s.SyncUser(c)
 		}
 	})
 	p, err := mgr.Get("v2ray")
@@ -235,7 +236,7 @@ func TestRouteChangeKeepsConfig(t *testing.T) {
 // vn_plugin 里同步更新（下次启用与重启恢复都用它）。
 func TestSetPortsWhileStopped(t *testing.T) {
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	mgr := newTestManager(st, b, nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
@@ -292,7 +293,7 @@ func (f *fakeTLSStore) SetVLESSTLS(_ context.Context, t config.VLESSTLS) error {
 func TestVlessTLSRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewUsers(st), nil, nil)
 	tlsStore := &fakeTLSStore{}
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
@@ -352,7 +353,7 @@ func TestVlessTLSRoundTrip(t *testing.T) {
 func TestVlessTLSDefaultsOn(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewUsers(st), nil, nil)
 	tlsStore := &fakeTLSStore{}
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
@@ -381,7 +382,7 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
 	tlsStore := &fakeTLSStore{}
-	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewUsers(st), nil, nil)
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
@@ -406,7 +407,7 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 		t.Fatalf("corrupt cert: %v", err)
 	}
 
-	restartedMgr := newTestManager(st, access.NewBindings(st), nil, nil)
+	restartedMgr := newTestManager(st, access.NewUsers(st), nil, nil)
 	restartedMgr.SetVLESSTLS(tlsStore)
 	restarted, err := restartedMgr.Get("v2ray")
 	if err != nil {
@@ -427,7 +428,7 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 func TestRestoreKeepsPortsWhileDisabled(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewUsers(st), nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
 		t.Fatalf("get v2ray: %v", err)
@@ -438,7 +439,7 @@ func TestRestoreKeepsPortsWhileDisabled(t *testing.T) {
 	}
 
 	// 换一个 Manager 复用同一份存储，等价于进程重启。
-	restarted, err := newTestManager(st, access.NewBindings(st), nil, nil).Get("v2ray")
+	restarted, err := newTestManager(st, access.NewUsers(st), nil, nil).Get("v2ray")
 	if err != nil {
 		t.Fatalf("get v2ray after restart: %v", err)
 	}
@@ -480,15 +481,15 @@ func vlessProbe(port int, raw [16]byte) ([]byte, error) {
 // 入站认证，停用后立刻被拒——不必等重启，重启后也不会被重新装回（uuidRoutes 只含启用用户）。
 func TestDisabledUserIsRejectedByInbound(t *testing.T) {
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	mgr := newTestManager(st, b, transport.NewSessionManager(), nil)
-	b.Watch(func(c access.UserChange) {
+	b.Watch(func(c eventbus.UserEvent) {
 		p, err := mgr.Get("v2ray")
 		if err != nil {
 			return
 		}
 		if s, ok := p.(plugin.UserSyncer); ok {
-			s.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+			s.SyncUser(c)
 		}
 	})
 	p, err := mgr.Get("v2ray")
@@ -535,7 +536,7 @@ func TestDisabledUserIsRejectedByInbound(t *testing.T) {
 // 请求返回即取消——监听器不能绑在它上面，否则插件显示"运行中"但端口无人监听。
 func TestEnableSurvivesRequestContext(t *testing.T) {
 	st := testStore(t)
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	mgr := newTestManager(st, b, nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {

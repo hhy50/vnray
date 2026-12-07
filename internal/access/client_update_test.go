@@ -19,7 +19,7 @@ func TestClientConfigUpdatesPreserveConcurrentFieldsAndReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	b := NewBindings(st)
+	b := NewClients(st)
 	if err := b.SetClient(ctx, store.ClientBinding{Key: "edge", Config: "reported-v1", ServerConfig: "{\"count\":0,\"log_level\":\"debug\"}"}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestClientConfigUpdatesPreserveConcurrentFieldsAndReports(t *testing.T) {
 
 func TestClientConfigUpdateCancelsReadBeforeMutation(t *testing.T) {
 	st := &canceledClientStore{entered: make(chan struct{})}
-	b := NewBindings(st)
+	b := NewClients(st)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -102,7 +102,7 @@ func TestClientConfigMutationErrorDoesNotWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	b := NewBindings(st)
+	b := NewClients(st)
 	if err := b.SaveClientServerConfig(ctx, "edge", "{\"log_level\":\"debug\"}"); err != nil {
 		t.Fatal(err)
 	}

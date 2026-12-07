@@ -1,7 +1,7 @@
 package inbound
 
 // ss 插件：Shadowsocks AEAD TCP 入站 + 密码 → 客户端 路由。
-// 密码路由与其限速配置存于 vn_user_bindings 表（protocol = ss），经注入的 access.Bindings 读取；
+// 密码路由与其限速配置存于 vn_user_bindings 表（protocol = ss），经注入的 access.Users 读取；
 // 插件自身的启停状态、监听端口与默认加密方法留在 vn_plugin 表。
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/plugin"
@@ -42,7 +43,7 @@ type SSPlugin struct {
 	runtime   plugin.Runtime
 	run       *plugin.InboundRun
 	store     store.Store
-	bindings  *access.Bindings
+	bindings  *access.Users
 	rules     RuleEvaluator
 	exits     transport.ExitResolver
 	limits    *ratelimit.Registry
@@ -64,7 +65,7 @@ func (p *SSPlugin) SetRules(rules RuleEvaluator) { p.rules = rules }
 func (p *SSPlugin) BindDrainGate(g *plugin.DrainGate) { p.runtime.BindDrainGate(g) }
 
 // NewSSPlugin 创建由装配层注入依赖的 Shadowsocks 插件。
-func NewSSPlugin(st store.Store, bindings *access.Bindings, exits transport.ExitResolver, limits *ratelimit.Registry) *SSPlugin {
+func NewSSPlugin(st store.Store, bindings *access.Users, exits transport.ExitResolver, limits *ratelimit.Registry) *SSPlugin {
 	method, _ := shadowsocks.ParseMethod(DefaultSSMethod)
 	return &SSPlugin{
 		store:     st,
@@ -93,20 +94,20 @@ func (p *SSPlugin) Status() plugin.Status {
 // SyncUser 把用户表的一条 ss 变更同步进运行中的验证器：管理台在用户页增删或启用/停用
 // ss 用户时，入站认证必须立刻跟随，否则会出现"表里有、连不上"或"删了还能连"的偏斜。
 // 其他协议的变更与本插件无关，直接忽略。
-func (p *SSPlugin) SyncUser(proto store.Protocol, key, client string, status store.UserStatus, deleted bool) {
-	if proto != store.ProtocolSS {
+func (p *SSPlugin) SyncUser(e eventbus.UserEvent) {
+	if e.Protocol != store.ProtocolSS {
 		return
 	}
 	// 停用与删除对验证器而言动作相同：摘掉，密码不再能试解通过。
-	if deleted || status != store.UserEnabled {
-		p.validator.Remove(key)
+	if e.Deleted || e.Status != store.UserEnabled {
+		p.validator.Remove(e.Key)
 		return
 	}
 	method := p.method
-	if u, ok := p.bindings.LookupUser(p.runtime.Context(), proto, key); ok && u.Config.SSMethod != "" {
-		method = u.Config.SSMethod
+	if e.Config.SSMethod != "" {
+		method = e.Config.SSMethod
 	}
-	if err := p.validator.AddWithMethod(key, client, method); err != nil {
+	if err := p.validator.AddWithMethod(e.Key, e.Client, method); err != nil {
 		logging.Warn("ss: sync user failed", "err", err)
 	}
 }

@@ -186,7 +186,7 @@ func TestServiceConfigPushDoesNotBlockTLSUpdate(t *testing.T) {
 	if err := manager.OnSessionOpen(&tcp.SessionInfo{Session: conn, Kind: tcp.KindClient, Name: "test", Meta: client}); err != nil {
 		t.Fatal(err)
 	}
-	sc := newServiceConfig(st, svc, traffic.NewMeter(limits), nil, access.NewBindings(st), config.DefaultServiceSettings())
+	sc := newServiceConfig(st, svc, traffic.NewMeter(limits), nil, access.NewClients(st), config.DefaultServiceSettings())
 	updated := make(chan error, 1)
 	go func() {
 		updated <- sc.Update(context.Background(), func(next *config.ServiceSettings) error {

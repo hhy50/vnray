@@ -37,7 +37,7 @@ func (s *eventClientStore) DeleteClientTraffic(context.Context, string) (bool, e
 // 成功后各发布一次事件，删除时带 Deleted 标记。
 func TestClientEventsPublishOnWritePaths(t *testing.T) {
 	st := &eventClientStore{row: store.ClientBinding{Key: "edge", Type: store.ClientTypeProxy}, existed: true}
-	b := NewBindings(st)
+	b := NewClients(st)
 
 	var got []eventbus.ClientEvent
 	b.WatchClient(func(e eventbus.ClientEvent) { got = append(got, e) })
@@ -76,10 +76,10 @@ func TestClientEventsPublishOnWritePaths(t *testing.T) {
 
 // TestUserEventPublishOnSave 断言用户写路径发布的事件载荷与落库内容一致。
 func TestUserEventPublishOnSave(t *testing.T) {
-	b := NewBindings(&slowUserStore{})
+	b := NewUsers(&slowUserStore{})
 
-	var got []UserChange
-	b.Watch(func(c UserChange) { got = append(got, c) })
+	var got []eventbus.UserEvent
+	b.Watch(func(c eventbus.UserEvent) { got = append(got, c) })
 
 	u := store.UserBinding{Key: "alice", Protocol: store.ProtocolVNV1,
 		Name: "Alice", Client: "edge", Status: store.UserEnabled}

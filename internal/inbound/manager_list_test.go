@@ -8,7 +8,7 @@ import (
 
 func TestManagerListOrder(t *testing.T) {
 	st := testStore(t)
-	m := newTestManager(st, access.NewBindings(st), nil, nil)
+	m := newTestManager(st, access.NewUsers(st), nil, nil)
 	want := []string{"sqlite-web", "ss", "v2ray", "vnray-user"}
 	for range 20 {
 		statuses := m.List()

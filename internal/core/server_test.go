@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/internal/plugin"
@@ -36,22 +37,22 @@ func testStore(t *testing.T) store.Store {
 }
 
 // newTestRuntime 复现生产装配：绑定表 + 限速注册表 + 插件管理器 + 观察者回调。
-func newTestRuntime(t *testing.T) (*access.Bindings, *ratelimit.Registry, *plugin.Manager) {
+func newTestRuntime(t *testing.T) (*access.Users, *ratelimit.Registry, *plugin.Manager) {
 	t.Helper()
 	return newTestRuntimeWith(t, testStore(t))
 }
 
 // newTestRuntimeWith 在给定底层存储上复现生产装配（seed 测试要复用"上一轮进程留下"的库）。
-func newTestRuntimeWith(t *testing.T, st store.Store) (*access.Bindings, *ratelimit.Registry, *plugin.Manager) {
+func newTestRuntimeWith(t *testing.T, st store.Store) (*access.Users, *ratelimit.Registry, *plugin.Manager) {
 	t.Helper()
-	bindings := access.NewBindings(st)
+	bindings := access.NewUsers(st)
 	limits := ratelimit.NewRegistry()
 	plugins := plugin.NewRegistry(context.Background(),
 		inbound.NewV2RayPlugin(st, bindings, nil, limits),
 		inbound.NewSSPlugin(st, bindings, nil, limits),
 		inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{Events: transport.NewSessionManager(), Bindings: bindings}),
 	)
-	bindings.Watch(func(c access.UserChange) { propagateUserChange(c, limits, plugins, nil) })
+	bindings.Watch(func(c eventbus.UserEvent) { propagateUserChange(c, limits, plugins, nil) })
 	return bindings, limits, plugins
 }
 

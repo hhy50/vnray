@@ -8,7 +8,7 @@ import (
 
 func TestManagerStartDoesNotSeed(t *testing.T) {
 	st := testStore(t)
-	m := newTestManager(st, access.NewBindings(st), nil, nil)
+	m := newTestManager(st, access.NewUsers(st), nil, nil)
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

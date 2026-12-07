@@ -176,9 +176,9 @@ func buildExitResolver(settings config.ServiceSettings, sessions *transport.Sess
 }
 
 // syncLocalClient 让 client_bindings 里的「本机」行与开关一致：启用则登记，停用则只删
-// 注册行——直接走 store 而非 Bindings.DeleteClient，避免连带删除 client_traffic
+// 注册行——直接走 store 而非 Clients.DeleteClient，避免连带删除 client_traffic
 // （本机出口的累计流量记在 client 维度，停用不该清零）。
-func syncLocalClient(ctx context.Context, st store.Store, b *access.Bindings, enabled bool) {
+func syncLocalClient(ctx context.Context, st store.Store, b *access.Clients, enabled bool) {
 	if enabled {
 		if b == nil {
 			return

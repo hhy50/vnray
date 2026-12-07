@@ -59,7 +59,7 @@ func TestUserCacheDoesNotRestoreInvalidatedAccess(t *testing.T) {
 				row:   store.UserBinding{Key: "alice", Protocol: store.ProtocolVNV1, Name: "Alice", Client: "edge", Status: store.UserEnabled},
 				found: true, read: make(chan struct{}), release: make(chan struct{}),
 			}
-			b := NewBindings(st)
+			b := NewUsers(st)
 			done := make(chan bool, 1)
 			go func() {
 				u, ok := b.LookupUser(context.Background(), store.ProtocolVNV1, "alice")
@@ -94,25 +94,42 @@ func TestUserCacheDoesNotRestoreInvalidatedAccess(t *testing.T) {
 }
 
 func TestUserCacheBoundsAndExpiration(t *testing.T) {
-	b := NewBindings(&delayedUserStore{})
+	c := newLRUCache[userCacheEntry](userCacheCapacity, userCacheTTL)
 	for i := range userCacheCapacity + 100 {
-		b.LookupUser(context.Background(), store.ProtocolVNV1, fmt.Sprint(i))
+		_, _, version := c.get(fmt.Sprint(i))
+		c.put(fmt.Sprint(i), userCacheEntry{}, version)
 	}
-	if len(b.userCache) != userCacheCapacity || b.userLRU.Len() != userCacheCapacity {
-		t.Fatalf("cache grew past capacity: %d/%d", len(b.userCache), b.userLRU.Len())
+	if len(c.index) != userCacheCapacity || c.order.Len() != userCacheCapacity {
+		t.Fatalf("cache grew past capacity: %d/%d", len(c.index), c.order.Len())
 	}
-	if _, ok := b.userCache[cacheKey(store.ProtocolVNV1, "0")]; ok {
+	if _, ok := c.index["0"]; ok {
 		t.Fatal("oldest entry was not evicted")
 	}
 	key := fmt.Sprint(userCacheCapacity + 99)
-	e := b.userCache[cacheKey(store.ProtocolVNV1, key)]
-	value := e.Value.(userCacheEntry)
+	e := c.index[key]
+	value := e.Value.(lruEntry[userCacheEntry])
 	value.expires = time.Now().Add(-time.Second)
 	e.Value = value
-	if _, ok, _ := b.cachedUser(store.ProtocolVNV1, key); ok {
+	if _, ok, _ := c.get(key); ok {
 		t.Fatal("expired entry was reused")
 	}
-	if len(b.userCache) != userCacheCapacity-1 {
+	if len(c.index) != userCacheCapacity-1 {
 		t.Fatal("expired entry was not removed")
+	}
+}
+
+// TestLRUCacheVersionRejectsStalePut 断言写路径递增版本号后，在途查询的回填被丢弃。
+func TestLRUCacheVersionRejectsStalePut(t *testing.T) {
+	c := newLRUCache[int](8, time.Minute)
+	_, _, version := c.get("k")
+	c.invalidate("k")
+	if c.put("k", 1, version) {
+		t.Fatal("stale put must be rejected after invalidate")
+	}
+	if _, ok, _ := c.get("k"); ok {
+		t.Fatal("stale value must not be cached")
+	}
+	if _, _, next := c.get("k"); !c.put("k", 1, next) {
+		t.Fatal("fresh put must be accepted")
 	}
 }

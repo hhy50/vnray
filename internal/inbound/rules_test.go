@@ -74,7 +74,7 @@ func TestInboundUserRules(t *testing.T) {
 	for _, proto := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS, store.ProtocolSS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
-			users := access.NewBindings(st)
+			users := access.NewUsers(st)
 			rules := inboundTestRules(t)
 			for _, tc := range []struct {
 				name, host, rule         string
@@ -160,7 +160,7 @@ func TestMuxUserRulesPerTarget(t *testing.T) {
 	for _, proto := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
-			users := access.NewBindings(st)
+			users := access.NewUsers(st)
 			binding := store.UserBinding{Key: key, Protocol: proto, Name: "mux-user", Status: store.UserEnabled, Client: transport.LocalClientName, Config: store.UserConfig{Rule: "office"}}
 			if err := users.SaveUser(context.Background(), binding); err != nil {
 				t.Fatal(err)

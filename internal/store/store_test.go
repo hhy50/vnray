@@ -228,7 +228,7 @@ func TestClientBindingConformance(t *testing.T) {
 			mustSetClient(t, st, ClientBinding{Key: "edge-2", Type: ClientTypeProxy,
 				ServerConfig: `{"log_level":"info"}`})
 			third, _, _ := st.GetClient(ctx, "edge-2")
-			// Store 是全量 upsert：没传的列就是清空，两列的"保留"语义由 access.Bindings
+			// Store 是全量 upsert：没传的列就是清空，两列的"保留"语义由 access.Clients
 			// 的读改写保证（见 admin 包的 SaveClientReportedConfig 测试）。
 			if third.ServerConfig != `{"log_level":"info"}` || third.Config != "" {
 				t.Fatalf("after server-side update: config=%q server_config=%q, want config cleared",

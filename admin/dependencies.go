@@ -42,17 +42,25 @@ type MappingStatus interface {
 	ListeningIDs() map[uint64]bool
 }
 
-// UserBindings 提供管理面所需的用户、客户端与密钥操作。
+// UserBindings 提供管理面所需的用户操作。
 type UserBindings interface {
 	Snapshot(context.Context) []store.UserBinding
 	LookupUser(context.Context, store.Protocol, string) (store.UserBinding, bool)
 	UpdateUser(context.Context, store.Protocol, string, func(*store.UserBinding) error) (store.UserBinding, error)
 	DeleteUser(context.Context, store.Protocol, string) (bool, error)
+}
+
+// ClientBindings 提供管理面所需的客户端操作。
+type ClientBindings interface {
 	ClientSnapshot(context.Context) []store.ClientBinding
 	LookupClient(context.Context, string) (store.ClientBinding, bool)
 	SaveClientServerConfig(context.Context, string, string) error
 	UpdateClientServerConfig(context.Context, string, func(string) (string, error)) error
 	PushClientConfig(context.Context, *transport.Session) error
+}
+
+// AuthKeyBindings 提供管理面所需的接入密钥操作。
+type AuthKeyBindings interface {
 	AuthKeySnapshot(context.Context) []store.AuthKey
 	SetAuthKey(context.Context, string, string) error
 	DeleteAuthKey(context.Context, string) (bool, error)

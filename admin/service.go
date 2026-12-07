@@ -36,8 +36,12 @@ type AdminOptions struct {
 	// Monitor 提供已采样的只读监控数据。
 	Monitor MonitoringReader
 	Version string
-	// Bindings 是 uuid → 客户端名 的转发绑定表；nil 表示不提供转发配置。
-	Bindings UserBindings
+	// Users 是用户绑定表；nil 表示不提供用户管理。
+	Users UserBindings
+	// Clients 是客户端注册表；nil 表示不提供客户端管理。
+	Clients ClientBindings
+	// AuthKeys 是接入密钥表；nil 表示不提供密钥管理。
+	AuthKeys AuthKeyBindings
 	// Plugins 是入站插件管理器；nil 表示管理页不展示插件管理。
 	Plugins PluginRegistry
 	// Listen 是数据面监听地址（host:port）：插件端口的默认建议值由它推导（+1）。
@@ -467,10 +471,10 @@ func (s *AdminService) pluginsList() []plugin.Status {
 
 // bindings 返回转发绑定快照。
 func (s *AdminService) bindings(ctx context.Context) []store.UserBinding {
-	if s.opts.Bindings == nil {
+	if s.opts.Users == nil {
 		return nil
 	}
-	return s.opts.Bindings.Snapshot(ctx)
+	return s.opts.Users.Snapshot(ctx)
 }
 
 // serverPort 返回数据面监听端口。
@@ -558,7 +562,7 @@ func (s *AdminService) pushConfig(ctx context.Context, name string) bool {
 		if e.Info().ClientKey() != name {
 			continue
 		}
-		if err := s.opts.Bindings.PushClientConfig(ctx, e); err != nil {
+		if err := s.opts.Clients.PushClientConfig(ctx, e); err != nil {
 			logging.Warn("admin: push config failed", "client", name, "err", err)
 			return false
 		}

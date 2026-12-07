@@ -1,4 +1,4 @@
-package access
+package admin
 
 import (
 	"errors"
@@ -13,7 +13,7 @@ func ValidateUserKey(p store.Protocol, key string) error {
 		return vmess.ValidateUUID(key)
 	}
 	if key == "" {
-		return errors.New("access: user key must not be empty")
+		return errors.New("admin: user key must not be empty")
 	}
 	return nil
 }

@@ -51,7 +51,7 @@ func TestClientRuntimeCachesUntilServerConfigChanges(t *testing.T) {
 		row:   store.ClientBinding{Key: "default:edge", Type: store.ClientTypeProxy, ServerConfig: `{"log_level":"debug","concurrency":2}`},
 		found: true,
 	}
-	b := NewBindings(st)
+	b := NewClients(st)
 	ctx := context.Background()
 
 	rt := b.ClientRuntime(ctx, "default:edge")
@@ -87,7 +87,7 @@ func TestClientRuntimeCachesUntilServerConfigChanges(t *testing.T) {
 // 必须立刻读到，而不是被旧的"未登记"状态挡住。
 func TestClientRuntimeDoesNotCacheMiss(t *testing.T) {
 	st := &countingClientStore{}
-	b := NewBindings(st)
+	b := NewClients(st)
 	ctx := context.Background()
 
 	if rt := b.ClientRuntime(ctx, "ghost"); rt.LogLevel != "" || rt.Concurrency != 0 {

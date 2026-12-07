@@ -16,7 +16,7 @@ import (
 )
 
 // newTestManager 装配内置的四个插件。
-func newTestManager(st store.Store, users *access.Bindings, exits transport.ExitResolver, limits *ratelimit.Registry) *plugin.Manager {
+func newTestManager(st store.Store, users *access.Users, exits transport.ExitResolver, limits *ratelimit.Registry) *plugin.Manager {
 	return plugin.NewRegistry(context.Background(),
 		inbound.NewV2RayPlugin(st, users, exits, limits),
 		inbound.NewSSPlugin(st, users, exits, limits),

@@ -110,7 +110,7 @@ func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
 	for _, proto := range []store.Protocol{store.ProtocolVLESS, store.ProtocolVMESS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
-			users := access.NewBindings(st)
+			users := access.NewUsers(st)
 			user := store.UserBinding{Key: "xudp-user", Protocol: proto, Name: "xudp", Status: store.UserEnabled, Client: transport.LocalClientName, Config: store.UserConfig{Rule: "office"}}
 			if err := users.SaveUser(context.Background(), user); err != nil {
 				t.Fatal(err)
@@ -167,7 +167,7 @@ func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
 
 func TestMuxUDPTargetLimit(t *testing.T) {
 	st := seedTestStore(t)
-	users := access.NewBindings(st)
+	users := access.NewUsers(st)
 	if err := users.SaveUser(context.Background(), store.UserBinding{
 		Key: "xudp-user", Protocol: store.ProtocolVLESS, Name: "xudp", Status: store.UserEnabled, Client: transport.LocalClientName,
 	}); err != nil {
@@ -249,7 +249,7 @@ func TestMuxUDPDisconnectCancelsTunnelOpen(t *testing.T) {
 	}
 }
 
-func startXUDPRuleTest(t *testing.T, proto store.Protocol, source *access.Bindings, exit *xudpEchoExit, key string) net.Conn {
+func startXUDPRuleTest(t *testing.T, proto store.Protocol, source *access.Users, exit *xudpEchoExit, key string) net.Conn {
 	t.Helper()
 	conn, peer := net.Pipe()
 	_ = peer.SetDeadline(time.Now().Add(5 * time.Second))

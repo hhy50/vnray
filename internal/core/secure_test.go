@@ -122,14 +122,14 @@ func TestTransportEncryptionHotReload(t *testing.T) {
 	}
 }
 
-func newSecureTestServer(t *testing.T, b *access.Bindings, fallback string) (*ConnectorService, *transport.SessionManager) {
+func newSecureTestServer(t *testing.T, b *testAccess, fallback string) (*ConnectorService, *transport.SessionManager) {
 	t.Helper()
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = fallback
 	mgr := transport.NewSessionManager()
-	svc := NewConnectorServiceWith(&cfg, mgr, b, nil)
-	svc.SetBindings(b)
+	svc := NewConnectorServiceWith(&cfg, mgr, b.Clients, nil)
+	svc.SetBindings(b.Clients, b.AuthKeys)
 	svc.ApplyHeartbeat(0, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := svc.Start(ctx); err != nil {
@@ -291,8 +291,7 @@ func (f failingAuthStore) ListAuthKeys(context.Context) ([]store.AuthKey, error)
 
 func TestKeyLookupFailsClosed(t *testing.T) {
 	fallback := authkey.Generate()
-	b := access.NewBindings(failingAuthStore{})
-	svc := &ConnectorService{authKey: fallback, bindings: b}
+	svc := &ConnectorService{authKey: fallback, authKeys: access.NewAuthKeys(failingAuthStore{})}
 	key, _ := authkey.Parse(fallback)
 	if _, err := svc.lookupTransportKey(context.Background(), key.ID()); err == nil {
 		t.Fatal("storage failure fell back to configuration")

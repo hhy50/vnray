@@ -32,8 +32,22 @@ const (
 )
 
 // newUserBindings 按 user_key → 客户端 建一份启用中的用户绑定表：数据面测试与生产
-// 一样直接读 access.Bindings，不再为测试单独维护一个用户源实现。
-func newUserBindings(t *testing.T, users map[string]string) *access.Bindings {
+// 一样直接读 access.Users，不再为测试单独维护一个用户源实现。
+func newUserBindings(t *testing.T, users map[string]string) *access.Users {
+	t.Helper()
+	users_, _ := newBindingsPair(t, users)
+	return users_
+}
+
+// newTestClients 返回一份空的客户端记录表，供只需要数据面握手的测试使用。
+func newTestClients(t *testing.T) *access.Clients {
+	t.Helper()
+	_, clients := newBindingsPair(t, nil)
+	return clients
+}
+
+// newBindingsPair 在同一份临时库上建用户表与客户端表。
+func newBindingsPair(t *testing.T, users map[string]string) (*access.Users, *access.Clients) {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
@@ -41,7 +55,7 @@ func newUserBindings(t *testing.T, users map[string]string) *access.Bindings {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
 	for key, client := range users {
 		u := store.UserBinding{Protocol: store.ProtocolVNV1, Key: key, Name: key,
 			Client: client, Status: store.UserEnabled}
@@ -49,7 +63,7 @@ func newUserBindings(t *testing.T, users map[string]string) *access.Bindings {
 			t.Fatalf("put user %s: %v", key, err)
 		}
 	}
-	return b
+	return b, access.NewClients(st)
 }
 
 // startEchoServer 起测试服务 B：把收到的字节原样写回。
@@ -79,7 +93,7 @@ func startEchoServer(t *testing.T) string {
 
 // startForwardLink 组装服务端 C 与客户端 D：C 接受用户接入并注册 user_key → clientName，
 // D 以 clientName 接入；返回服务端句柄。cfg/muxer 为 nil 时用默认值，两端一致。
-func startForwardLink(t *testing.T, cfg *tcp.SessionConfig, muxer tcp.Muxer, registry *access.Bindings, clientName string) *testPlane {
+func startForwardLink(t *testing.T, cfg *tcp.SessionConfig, muxer tcp.Muxer, registry *access.Users, clientName string) *testPlane {
 	t.Helper()
 
 	plane := startPlane(t, planeOptions{
@@ -87,7 +101,7 @@ func startForwardLink(t *testing.T, cfg *tcp.SessionConfig, muxer tcp.Muxer, reg
 		heartbeat:     core.HeartbeatOptions{Interval: longConnHeartbeatInterval, Timeout: time.Second},
 		sessionConfig: cfg,
 		muxer:         muxer,
-	}, registry)
+	}, registry, newTestClients(t))
 
 	if clientName == "" {
 		return plane // 不接入客户端，用于验证"客户端离线"路径
@@ -337,7 +351,7 @@ func TestForwardHubDenials(t *testing.T) {
 	})
 
 	t.Run("用户接入未启用", func(t *testing.T) {
-		plane := startPlane(t, planeOptions{authKey: testAuthKey}, nil)
+		plane := startPlane(t, planeOptions{authKey: testAuthKey}, nil, newTestClients(t))
 
 		_, res := dialUser(t, plane, forwardTestKey, nil, nil)
 		if res.OK {
@@ -366,7 +380,7 @@ func TestForwardHubDenials(t *testing.T) {
 		if gerr != nil {
 			t.Fatalf("build acl guard: %v", gerr)
 		}
-		plane := startPlane(t, planeOptions{authKey: testAuthKey}, registry)
+		plane := startPlane(t, planeOptions{authKey: testAuthKey}, registry, newTestClients(t))
 
 		client, derr := client.Dial(plane.Addr(), guard.Wrap(directDispatcher()), client.DialOptions{
 			Auth: client.AuthOptions{Key: testAuthKey},

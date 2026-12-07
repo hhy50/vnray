@@ -7,14 +7,37 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/hhy50/vnray/internal/access"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/store"
 )
+
+// newTestClients 打开一套走临时 sqlite 的客户端记录表。
+func newTestClients(t *testing.T) *access.Clients {
+	t.Helper()
+	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return access.NewClients(st)
+}
+
+// newTestUsers 打开一套走临时 sqlite 的用户绑定表。
+func newTestUsers(t *testing.T) *access.Users {
+	t.Helper()
+	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return access.NewUsers(st)
+}
 
 // apiContext 构造一个标准 HTTP 请求与响应记录器：API handler 签名为
 // func(w http.ResponseWriter, r *http.Request)，直接用 stdlib 类型即可。
@@ -177,8 +200,8 @@ func TestParseCustomHosts(t *testing.T) {
 }
 
 func TestClientConfigAPI(t *testing.T) {
-	bindings := newTestBindings(t)
-	service := &AdminService{opts: AdminOptions{Bindings: bindings}}
+	bindings := newTestClients(t)
+	service := &AdminService{opts: AdminOptions{Clients: bindings}}
 
 	save := func(body apiClientConfigIn, name string) *httptest.ResponseRecorder {
 		w, r := apiContext(http.MethodPut, "/admin/ops/api/clients/"+name+"/config", body,
@@ -217,8 +240,8 @@ func TestClientConfigAPI(t *testing.T) {
 // TestClientConfigLogLevel 断言日志级别下拉框写进 server_config 的 log_level 字段，
 // 且不破坏文本域里的其他键；改回 info 时字段被删掉（默认即 info）。config 列（上报快照）不受影响。
 func TestClientConfigLogLevel(t *testing.T) {
-	bindings := newTestBindings(t)
-	service := &AdminService{opts: AdminOptions{Bindings: bindings}}
+	bindings := newTestClients(t)
+	service := &AdminService{opts: AdminOptions{Clients: bindings}}
 
 	save := func(body apiClientConfigIn) *httptest.ResponseRecorder {
 		w, r := apiContext(http.MethodPut, "/admin/ops/api/clients/edge-1/config", body,
@@ -256,7 +279,7 @@ func TestClientConfigLogLevel(t *testing.T) {
 }
 
 func TestUserLimitsAPIRejectsInvalidInput(t *testing.T) {
-	service := &AdminService{opts: AdminOptions{Bindings: &access.Bindings{}}}
+	service := &AdminService{opts: AdminOptions{Users: &access.Users{}}}
 	for _, body := range []apiUserLimitsIn{
 		{UpKB: -1},
 		{DownKB: -1},

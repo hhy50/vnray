@@ -35,13 +35,13 @@ func localOptionLabel(opts []apiClientOption) (string, bool) {
 // 没有这一项（用户无从选择），登记后带「本机」标注。
 func TestClientOptionsLocalExit(t *testing.T) {
 	s := newTestAdminService(t)
-	s.opts.Bindings = access.NewBindings(s.opts.Store.(store.Store))
+	s.opts.Clients = access.NewClients(s.opts.Store.(store.Store))
 
 	if _, ok := localOptionLabel(s.clientOptions(zhRequest())); ok {
 		t.Fatal("未登记 server:self 时不该出现本机出口选项")
 	}
 
-	if err := s.opts.Bindings.(*access.Bindings).SetClient(context.Background(), store.ClientBinding{
+	if err := s.opts.Clients.(*access.Clients).SetClient(context.Background(), store.ClientBinding{
 		Key:  transport.LocalClientName,
 		Type: store.ClientTypeLocal,
 	}); err != nil {
@@ -60,8 +60,8 @@ func TestClientOptionsLocalExit(t *testing.T) {
 // 会话承载，本机出口不参与，混进去只会在保存后被判无效。
 func TestPortMapExcludesLocalExit(t *testing.T) {
 	s := newTestAdminService(t)
-	s.opts.Bindings = access.NewBindings(s.opts.Store.(store.Store))
-	if err := s.opts.Bindings.(*access.Bindings).SetClient(context.Background(), store.ClientBinding{
+	s.opts.Clients = access.NewClients(s.opts.Store.(store.Store))
+	if err := s.opts.Clients.(*access.Clients).SetClient(context.Background(), store.ClientBinding{
 		Key:  transport.LocalClientName,
 		Type: store.ClientTypeLocal,
 	}); err != nil {

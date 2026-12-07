@@ -131,7 +131,7 @@ func udpInbound(proto store.Protocol, conn net.Conn) transport.DatagramConn {
 
 // serveMuxConn mux 主连接路径：把已认证的主连接交给 mux 服务端，每条子连接
 // 各开一条隧道，真实目标在各子连接帧里。
-func serveMuxConn(d relayDeps, log *logging.Scoped, id identity.Identity, client string, bindings *access.Bindings, conn net.Conn) {
+func serveMuxConn(d relayDeps, log *logging.Scoped, id identity.Identity, client string, bindings *access.Users, conn net.Conn) {
 	proto := string(d.proto)
 	sess := d.boundClient(log, proto, client, vmess.MuxCoolHost)
 	if sess == nil {
@@ -160,7 +160,7 @@ type muxTunnel struct {
 	sess     transport.Exit
 	limits   *ratelimit.Registry
 	opts     transport.ProxyOptions
-	bindings *access.Bindings
+	bindings *access.Users
 	proto    store.Protocol
 	key      string
 	rules    RuleEvaluator

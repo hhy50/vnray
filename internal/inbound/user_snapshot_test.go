@@ -44,7 +44,7 @@ func TestSSMethodChangePublishesPreparedUsersAfterCommitCancellation(t *testing.
 		t.Fatal(err)
 	}
 	exit := newRecordingExit()
-	p := NewSSPlugin(st, access.NewBindings(st), &stubExitResolver{local: exit}, nil)
+	p := NewSSPlugin(st, access.NewUsers(st), &stubExitResolver{local: exit}, nil)
 	t.Cleanup(func() { drainPlugin(t, p) })
 	if err := p.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -146,9 +146,9 @@ func TestInboundRestorePropagatesUserReadFailure(t *testing.T) {
 				}
 				var p plugin.Plugin
 				if name == pluginSS {
-					p = NewSSPlugin(st, access.NewBindings(st), nil, nil)
+					p = NewSSPlugin(st, access.NewUsers(st), nil, nil)
 				} else {
-					p = NewV2RayPlugin(st, access.NewBindings(st), nil, nil)
+					p = NewV2RayPlugin(st, access.NewUsers(st), nil, nil)
 				}
 				t.Cleanup(func() { drainPlugin(t, p) })
 				ctx, cancel := context.WithCancel(context.Background())
@@ -174,7 +174,7 @@ func TestInboundRestorePropagatesUserReadFailure(t *testing.T) {
 
 func TestSSMethodChangeReadFailurePreservesCommittedState(t *testing.T) {
 	st := &failingUserListStore{Store: seedTestStore(t)}
-	p := NewSSPlugin(st, access.NewBindings(st), nil, nil)
+	p := NewSSPlugin(st, access.NewUsers(st), nil, nil)
 	t.Cleanup(func() { drainPlugin(t, p) })
 	port := freePort(t)
 	params := map[string]string{"port": strconv.Itoa(port)}

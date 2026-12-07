@@ -15,8 +15,8 @@ import (
 
 func TestGlobalClientSeparateLayers(t *testing.T) {
 	s := newTestAdminService(t)
-	b := access.NewBindings(s.opts.Store.(store.Store))
-	s.opts.Bindings = b
+	b := access.NewClients(s.opts.Store.(store.Store))
+	s.opts.Clients = b
 	global := config.GlobalClientSettings{
 		CustomHosts: []config.CustomHost{{Domain: "VPN.route.", IP: "192.168.60.1"}, {Domain: "global.route", IP: "192.168.60.2"}},
 		IPMaps:      []config.IPMap{{From: "186.12.*.*", To: "192.168.*.*"}},
@@ -118,7 +118,7 @@ func TestNormalizeGlobalClient(t *testing.T) {
 // 全局层为空而不是被独立层顶替或触发空指针。
 func TestPushConfigWithoutGlobal(t *testing.T) {
 	s := newTestAdminService(t)
-	b := access.NewBindings(s.opts.Store.(store.Store))
+	b := access.NewClients(s.opts.Store.(store.Store))
 	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "edge",
 		ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}]}`}); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
@@ -98,7 +99,7 @@ func TestPluginRetiresGenerationAfterConnection(t *testing.T) {
 	exit := newRecordingExit()
 	p, port := startVLESSInbound(t, &stubExitResolver{local: exit})
 	t.Cleanup(func() { drainPlugin(t, p) })
-	p.SyncUser(store.ProtocolVLESS, uuid, transport.LocalClientName, store.UserEnabled, false)
+	p.SyncUser(eventbus.UserEvent{Protocol: store.ProtocolVLESS, Key: uuid, Client: transport.LocalClientName, Status: store.UserEnabled})
 	conn := dialVLESS(t, port, uuid, "example.com", 443)
 	var peer net.Conn
 	select {

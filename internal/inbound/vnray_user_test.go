@@ -44,7 +44,8 @@ func (s *userPluginStore) SetPlugin(ctx context.Context, state store.PluginState
 func TestVNRayUserSeparatePortLifecycle(t *testing.T) {
 	ctx := context.Background()
 	st := &userPluginStore{Store: testStore(t)}
-	b := access.NewBindings(st)
+	b := access.NewUsers(st)
+	clients := access.NewClients(st)
 	if err := b.SaveUser(context.Background(), store.UserBinding{Key: "alice", Protocol: store.ProtocolVNV1, Name: "alice", Status: store.UserEnabled, Client: "default:edge"}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestVNRayUserSeparatePortLifecycle(t *testing.T) {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = authkey.Generate()
 	sessions := transport.NewSessionManager()
-	svc := core.NewConnectorServiceWith(&cfg, sessions, b, nil)
+	svc := core.NewConnectorServiceWith(&cfg, sessions, clients, nil)
 	meter := traffic.NewMeter(nil)
 	meter.RestoreUser(store.ProtocolVNV1, "alice")
 	svc.SetTraffic(meter)

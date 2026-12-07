@@ -503,8 +503,8 @@ type apiKeyDTO struct {
 // apiKeys 返回认证密钥列表。
 func (s *AdminService) apiKeys(w http.ResponseWriter, r *http.Request) {
 	rows := []apiKeyDTO{}
-	if s.opts.Bindings != nil {
-		for _, k := range s.opts.Bindings.AuthKeySnapshot(r.Context()) {
+	if s.opts.AuthKeys != nil {
+		for _, k := range s.opts.AuthKeys.AuthKeySnapshot(r.Context()) {
 			rows = append(rows, apiKeyDTO{
 				Key:       k.Key,
 				Scope:     k.Scope,
@@ -523,7 +523,7 @@ type apiKeyIn struct {
 
 // apiKeySave generates a key; callers only choose its scope.
 func (s *AdminService) apiKeySave(w http.ResponseWriter, r *http.Request) {
-	if s.opts.Bindings == nil {
+	if s.opts.AuthKeys == nil {
 		apiFailKey(w, r, http.StatusNotFound, msgKeysNotConfigured)
 		return
 	}
@@ -540,7 +540,7 @@ func (s *AdminService) apiKeySave(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = "default:*"
 	}
-	if err := s.opts.Bindings.SetAuthKey(r.Context(), key, scope); err != nil {
+	if err := s.opts.AuthKeys.SetAuthKey(r.Context(), key, scope); err != nil {
 		apiFailKey(w, r, http.StatusBadRequest, msgOpFailedDetail, err)
 		return
 	}
@@ -550,7 +550,7 @@ func (s *AdminService) apiKeySave(w http.ResponseWriter, r *http.Request) {
 
 // apiKeyDelete 按密钥删除。
 func (s *AdminService) apiKeyDelete(w http.ResponseWriter, r *http.Request) {
-	if s.opts.Bindings == nil {
+	if s.opts.AuthKeys == nil {
 		apiFailKey(w, r, http.StatusNotFound, msgKeysNotConfigured)
 		return
 	}
@@ -559,7 +559,7 @@ func (s *AdminService) apiKeyDelete(w http.ResponseWriter, r *http.Request) {
 		apiFailKey(w, r, http.StatusBadRequest, msgKeyEmpty)
 		return
 	}
-	deleted, err := s.opts.Bindings.DeleteAuthKey(r.Context(), key)
+	deleted, err := s.opts.AuthKeys.DeleteAuthKey(r.Context(), key)
 	if err != nil {
 		logging.Error("admin: auth key delete failed", "err", err)
 		apiFailKey(w, r, http.StatusInternalServerError, msgDeleteStoreFail)

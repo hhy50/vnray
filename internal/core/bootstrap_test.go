@@ -9,6 +9,7 @@ import (
 
 	"testing"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/rule"
@@ -37,12 +38,12 @@ func TestInitialClientAuthKey(t *testing.T) {
 	if _, err := authkey.Parse(keys[0].Key); err != nil {
 		t.Fatalf("initial key is invalid: %v", err)
 	}
-	b := newBindings(st)
-	if err := b.ReloadAuthKeys(ctx); err != nil {
+	authKeys := access.NewAuthKeys(st)
+	if err := authKeys.ReloadAuthKeys(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"default:edge", "default:office"} {
-		if configured, allowed := b.MatchClientAuthKey(context.Background(), name, initialClientAuthKey); !configured || !allowed {
+		if configured, allowed := authKeys.MatchClientAuthKey(context.Background(), name, initialClientAuthKey); !configured || !allowed {
 			t.Fatalf("initial key does not authorize %q", name)
 		}
 	}

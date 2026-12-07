@@ -13,6 +13,7 @@ import (
 	"crypto/sha1"
 	"fmt"
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"net"
@@ -101,10 +102,10 @@ func TestSSPluginEndToEnd(t *testing.T) {
 
 	// ss 插件：启用 + 密码路由（ss 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := access.NewBindings(st)
+	bindings := access.NewUsers(st)
 	plugins := plugin.NewRegistry(context.Background(), inbound.NewSSPlugin(st, bindings, sessions, nil))
-	bindings.Watch(func(c access.UserChange) {
-		plugins.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+	bindings.Watch(func(c eventbus.UserEvent) {
+		plugins.SyncUser(c)
 	})
 	if err := plugins.Start(context.Background()); err != nil {
 		t.Fatalf("start plugins: %v", err)

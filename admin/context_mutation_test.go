@@ -19,6 +19,7 @@ type mutationContextKey struct{}
 
 type observedMutationBindings struct {
 	UserBindings
+	ClientBindings
 	userContext   context.Context
 	clientContext context.Context
 	pushContext   context.Context
@@ -32,7 +33,7 @@ func (b *observedMutationBindings) UpdateUser(ctx context.Context, p store.Proto
 
 func (b *observedMutationBindings) UpdateClientServerConfig(ctx context.Context, name string, mutate func(string) (string, error)) error {
 	b.clientContext = ctx
-	err := b.UserBindings.UpdateClientServerConfig(ctx, name, mutate)
+	err := b.ClientBindings.UpdateClientServerConfig(ctx, name, mutate)
 	if err == nil && b.cancelCommit != nil {
 		b.cancelCommit()
 	}
@@ -41,7 +42,7 @@ func (b *observedMutationBindings) UpdateClientServerConfig(ctx context.Context,
 
 func (b *observedMutationBindings) PushClientConfig(ctx context.Context, client *transport.Session) error {
 	b.pushContext = ctx
-	return b.UserBindings.PushClientConfig(ctx, client)
+	return b.ClientBindings.PushClientConfig(ctx, client)
 }
 
 func TestAdminUserMutationsUseRequestContext(t *testing.T) {
@@ -61,8 +62,8 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 				if err := st.SetUser(context.Background(), original); err != nil {
 					t.Fatal(err)
 				}
-				b := &observedMutationBindings{UserBindings: access.NewBindings(st)}
-				s.opts.Bindings = b
+				b := &observedMutationBindings{UserBindings: access.NewUsers(st), ClientBindings: access.NewClients(st)}
+				s.opts.Users, s.opts.Clients = b, b
 				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mutationContextKey{}, name))
 				defer cancel()
 				if canceled {
@@ -113,14 +114,15 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 	s := newTestAdminService(t)
 	st := s.opts.Store.(store.Store)
-	bindings := access.NewBindings(st)
-	if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"warn"}`}); err != nil {
+	users := access.NewUsers(st)
+	clients := access.NewClients(st)
+	if err := clients.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"warn"}`}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mutationContextKey{}, "hosts"))
 	defer cancel()
-	b := &observedMutationBindings{UserBindings: bindings, cancelCommit: cancel}
-	s.opts.Bindings = b
+	b := &observedMutationBindings{UserBindings: users, ClientBindings: clients, cancelCommit: cancel}
+	s.opts.Users, s.opts.Clients = b, b
 	serverConn, peerConn := net.Pipe()
 	serverSession, err := tcp.DefaultMuxer().Server(serverConn, tcp.DefaultSessionConfig())
 	if err != nil {
@@ -190,7 +192,7 @@ func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("committed configuration was not pushed")
 	}
-	savedBinding, ok := bindings.LookupClient(context.Background(), "edge")
+	savedBinding, ok := clients.LookupClient(context.Background(), "edge")
 	saved := store.ParseClientConfig(savedBinding.ServerConfig)
 	if !ok || len(saved.CustomHosts) != 1 || saved.LogLevel != "warn" || saved.Concurrency != 9 {
 		t.Fatalf("hosts mutation did not preserve the saved configuration: %+v", saved)
@@ -198,13 +200,13 @@ func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 }
 
 type delayedPushBindings struct {
-	UserBindings
+	ClientBindings
 	firstPushed chan struct{}
 	release     chan struct{}
 }
 
 func (b *delayedPushBindings) PushClientConfig(ctx context.Context, client *transport.Session) error {
-	err := b.UserBindings.PushClientConfig(ctx, client)
+	err := b.ClientBindings.PushClientConfig(ctx, client)
 	if ctx.Value(mutationContextKey{}) == "first" {
 		close(b.firstPushed)
 		select {
@@ -218,12 +220,12 @@ func (b *delayedPushBindings) PushClientConfig(ctx context.Context, client *tran
 
 func TestClientHostsDelayedResponseCannotRestoreStaleConcurrency(t *testing.T) {
 	s := newTestAdminService(t)
-	bindings := access.NewBindings(s.opts.Store.(store.Store))
-	if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: "edge"}); err != nil {
+	clients := access.NewClients(s.opts.Store.(store.Store))
+	if err := clients.SetClient(context.Background(), store.ClientBinding{Key: "edge"}); err != nil {
 		t.Fatal(err)
 	}
-	b := &delayedPushBindings{UserBindings: bindings, firstPushed: make(chan struct{}), release: make(chan struct{})}
-	s.opts.Bindings = b
+	b := &delayedPushBindings{ClientBindings: clients, firstPushed: make(chan struct{}), release: make(chan struct{})}
+	s.opts.Clients = b
 	serverConn, peerConn := net.Pipe()
 	serverSession, err := tcp.DefaultMuxer().Server(serverConn, tcp.DefaultSessionConfig())
 	if err != nil {

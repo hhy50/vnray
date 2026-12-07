@@ -78,7 +78,7 @@ func TestAuthKeyIndexAvoidsStorageOnHitsAndMisses(t *testing.T) {
 		value = authkey.Generate()
 		s.rows[value] = store.AuthKey{Key: value, Scope: "team:*"}
 	}
-	b := NewBindings(s)
+	b := NewAuthKeys(s)
 	key, missing := mustParsedKey(t, value), mustParsedKey(t, authkey.Generate())
 	if err := b.ReloadAuthKeys(context.Background()); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestAuthKeyIndexAvoidsStorageOnHitsAndMisses(t *testing.T) {
 
 func TestAuthKeyIndexWriteThrough(t *testing.T) {
 	s := newIndexedKeyStore()
-	b := NewBindings(s)
+	b := NewAuthKeys(s)
 	value := authkey.Generate()
 	key := mustParsedKey(t, value)
 	if err := b.SetAuthKey(context.Background(), value, "a:*"); err != nil {
@@ -144,7 +144,7 @@ func TestAuthKeyIndexWriteThrough(t *testing.T) {
 func TestAuthKeyIndexLegacyRowsDisableFallback(t *testing.T) {
 	s := newIndexedKeyStore()
 	s.rows["old-password"] = store.AuthKey{Key: "old-password", Scope: "*"}
-	b := NewBindings(s)
+	b := NewAuthKeys(s)
 	missing := mustParsedKey(t, authkey.Generate())
 	if _, configured, err := b.LookupTransportKey(context.Background(), missing.ID()); !configured || err == nil {
 		t.Fatal("legacy row permitted fallback")
@@ -164,7 +164,7 @@ func TestAuthKeyIndexUncertainWritesFailClosed(t *testing.T) {
 	for _, operation := range []string{"set", "delete"} {
 		t.Run(operation, func(t *testing.T) {
 			s := newIndexedKeyStore()
-			b := NewBindings(s)
+			b := NewAuthKeys(s)
 			value := authkey.Generate()
 			key := mustParsedKey(t, value)
 			if err := b.SetAuthKey(context.Background(), value, "a:*"); err != nil {
@@ -201,7 +201,7 @@ func TestAuthKeyIndexUncertainWritesFailClosed(t *testing.T) {
 
 func TestAuthKeyIndexReloadAndRecovery(t *testing.T) {
 	s := newIndexedKeyStore()
-	b := NewBindings(s)
+	b := NewAuthKeys(s)
 	value := authkey.Generate()
 	if err := b.SetAuthKey(context.Background(), value, "a:*"); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestAuthKeyIndexReloadAndRecovery(t *testing.T) {
 
 func TestAuthKeyIndexConcurrentReadWrite(t *testing.T) {
 	s := newIndexedKeyStore()
-	b := NewBindings(s)
+	b := NewAuthKeys(s)
 	value := authkey.Generate()
 	key := mustParsedKey(t, value)
 	var wg sync.WaitGroup
@@ -273,7 +273,7 @@ func BenchmarkAuthKeyIndex(b *testing.B) {
 				value = authkey.Generate()
 				s.rows[value] = store.AuthKey{Key: value, Scope: "team:*"}
 			}
-			bindings := NewBindings(s)
+			bindings := NewAuthKeys(s)
 			if err := bindings.ReloadAuthKeys(context.Background()); err != nil {
 				b.Fatal(err)
 			}

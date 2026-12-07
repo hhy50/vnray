@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/store"
 )
 
@@ -20,7 +21,7 @@ func (s *contextProbeStore) GetUser(ctx context.Context, _ store.Protocol, _ str
 
 func TestLookupUserPassesCallerCancellationToStore(t *testing.T) {
 	st := &contextProbeStore{}
-	b := NewBindings(st)
+	b := NewUsers(st)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, ok := b.LookupUser(ctx, store.ProtocolVNV1, "alice"); ok {
@@ -49,7 +50,7 @@ func (s *listUsersStore) ListUsers(ctx context.Context) ([]store.UserBinding, er
 func TestListUsersPropagatesReadFailureAndCancellation(t *testing.T) {
 	wantErr := errors.New("user read failed")
 	st := &listUsersStore{err: wantErr}
-	b := NewBindings(st)
+	b := NewUsers(st)
 	if _, err := b.ListUsers(context.Background()); !errors.Is(err, wantErr) {
 		t.Fatalf("read error = %v, want %v", err, wantErr)
 	}
@@ -83,8 +84,8 @@ func (s *deleteOrderStore) DeleteUserTraffic(ctx context.Context, _ store.Protoc
 
 func TestDeleteUserStopsTrafficBeforeRemovingHistory(t *testing.T) {
 	st := &deleteOrderStore{}
-	b := NewBindings(st)
-	b.Watch(func(change UserChange) {
+	b := NewUsers(st)
+	b.Watch(func(change eventbus.UserEvent) {
 		if change.Deleted {
 			st.notified = true
 		}

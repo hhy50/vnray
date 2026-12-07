@@ -17,8 +17,8 @@ import (
 func TestClientIdentityListAndDetail(t *testing.T) {
 	s := newTestAdminService(t)
 	st := s.opts.Store.(store.Store)
-	bindings := access.NewBindings(st)
-	s.opts.Bindings = bindings
+	bindings := access.NewClients(st)
+	s.opts.Clients = bindings
 	groups := []string{"office", "lab", "home"}
 	for i, group := range groups {
 		info := protocol.ClientInfo{Group: group, Name: "edge", Hostname: group + "-host"}

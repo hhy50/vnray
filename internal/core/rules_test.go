@@ -138,13 +138,14 @@ func TestUserRuleEnforcedOnForward(t *testing.T) {
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	sessions := transport.NewSessionManager()
-	bindings := access.NewBindings(st)
+	bindings := access.NewClients(st)
+	users := access.NewUsers(st)
 	local, err := buildLocalExit(config.ServerProxySettings{Routing: config.DefaultServerProxyRouting()})
 	if err != nil {
 		t.Fatalf("build local exit: %v", err)
 	}
 	svc := NewConnectorServiceWith(&cfg, sessions, bindings, nil)
-	svc.SetBindings(bindings)
+	svc.SetBindings(bindings, nil)
 	exits := &exitResolver{remote: sessions}
 	exits.SetLocal(local)
 	svc.SetExitResolver(exits)
@@ -154,12 +155,12 @@ func TestUserRuleEnforcedOnForward(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.Drain(context.Background()) })
 
-	users := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(sessions, bindings, sessions))
-	if err := users.Start(ctx); err != nil {
+	usersServer := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(sessions, users, sessions))
+	if err := usersServer.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = users.Stop(context.Background()) })
-	user, err := userclient.Dial(users.Addr(), protocol.UserAuthRequest{Key: testUser}, nil, nil)
+	t.Cleanup(func() { _ = usersServer.Stop(context.Background()) })
+	user, err := userclient.Dial(usersServer.Addr(), protocol.UserAuthRequest{Key: testUser}, nil, nil)
 	if err != nil {
 		t.Fatalf("dial user: %v", err)
 	}

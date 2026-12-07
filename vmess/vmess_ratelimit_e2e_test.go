@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
@@ -130,11 +131,11 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 	}
 
 	st := testStore(t)
-	bindings := access.NewBindings(st)
+	bindings := access.NewUsers(st)
 	limits := ratelimit.NewRegistry()
 	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, limits))
 	// 与生产装配一致：用户表变更同时推给限速注册表（按 uuid 身份建桶）与 v2ray 验证器（路由）。
-	bindings.Watch(func(c access.UserChange) {
+	bindings.Watch(func(c eventbus.UserEvent) {
 		id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
 		if c.Deleted {
 			limits.Forget(id)
@@ -143,7 +144,7 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 		}
 		if p, e := plugins.Get("v2ray"); e == nil {
 			if syncer, ok := p.(plugin.UserSyncer); ok {
-				syncer.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+				syncer.SyncUser(c)
 			}
 		}
 	})

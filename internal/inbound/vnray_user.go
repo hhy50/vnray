@@ -29,7 +29,7 @@ type VNRayUserPlugin struct {
 	servers  sync.Map
 	store    store.Store
 	listener tcp.EventListener
-	bindings *access.Bindings
+	bindings *access.Users
 	clients  ClientSessionLookup
 	cfg      *tcp.SessionConfig
 	server   *tcp.Server
@@ -42,7 +42,7 @@ func (p *VNRayUserPlugin) SetTraffic(m *traffic.Meter) { p.traffic = m }
 // VNRayUserDependencies 声明独立用户入站的运行依赖。
 type VNRayUserDependencies struct {
 	Events        tcp.EventListener
-	Bindings      *access.Bindings
+	Bindings      *access.Users
 	Clients       ClientSessionLookup
 	SessionConfig *tcp.SessionConfig
 }
@@ -138,7 +138,7 @@ func (l *vnrayUserListener) OnSessionClose(info *tcp.SessionInfo) {
 }
 
 // NewVNRayUserListener creates the protocol listener for the vnray-user inbound.
-func NewVNRayUserListener(events tcp.EventListener, bindings *access.Bindings, clients ClientSessionLookup) tcp.EventListener {
+func NewVNRayUserListener(events tcp.EventListener, bindings *access.Users, clients ClientSessionLookup) tcp.EventListener {
 	return newVNRayUserListener(events, &VNRayUserPlugin{bindings: bindings, clients: clients, runtime: plugin.NewRuntime()})
 }
 

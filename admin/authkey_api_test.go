@@ -15,7 +15,7 @@ import (
 
 func TestAPIKeyGeneration(t *testing.T) {
 	s := newTestAdminService(t)
-	s.opts.Bindings = access.NewBindings(s.opts.Store.(store.Store))
+	s.opts.AuthKeys = access.NewAuthKeys(s.opts.Store.(store.Store))
 	generated := make(map[string]bool)
 	for _, tc := range []struct {
 		body   string
@@ -64,7 +64,7 @@ func TestAPIKeyGeneration(t *testing.T) {
 		}
 		generated[response.Data.Key] = true
 	}
-	keys := s.opts.Bindings.AuthKeySnapshot(context.Background())
+	keys := s.opts.AuthKeys.AuthKeySnapshot(context.Background())
 	if len(keys) != len(generated) || len(keys) != 4 {
 		t.Fatal("creation reused or accepted an external key")
 	}

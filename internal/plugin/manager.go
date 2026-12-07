@@ -121,8 +121,10 @@ func (m *Manager) ApplySessionConfig(cfg *tcp.SessionConfig) {
 
 // UserSyncer 是接收用户表变更的插件能力（v2ray 与 ss 实现它）：用户在用户页增删或
 // 启用/停用后，入站认证必须随之更新，否则会出现"表里有、连不上"或"删了还能连"的偏斜。
+// 整条事件传入而非逐字段展开：插件需要用户配置（如 ss 的加密方法）时直接读事件载荷，
+// 不得回查访问服务——事件在写锁内发布，回查会重入写路径。
 type UserSyncer interface {
-	SyncUser(p store.Protocol, key, client string, status store.UserStatus, deleted bool)
+	SyncUser(eventbus.UserEvent)
 }
 
 // MultiPortSetter 是支持运行中热切换多端口插件的各协议端口的能力（v2ray 实现它）：
@@ -158,10 +160,10 @@ type VLESSTLSStore interface {
 
 // SyncUser 把一条用户变更推给全部实现了 UserSyncer 的插件（各插件自行按协议过滤），
 // 装配层不必逐个点名。
-func (m *Manager) SyncUser(p store.Protocol, key, client string, status store.UserStatus, deleted bool) {
+func (m *Manager) SyncUser(e eventbus.UserEvent) {
 	for _, pl := range m.plugins {
 		if s, ok := pl.(UserSyncer); ok {
-			s.SyncUser(p, key, client, status, deleted)
+			s.SyncUser(e)
 		}
 	}
 }

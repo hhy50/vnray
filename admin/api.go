@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/store"
@@ -151,8 +150,8 @@ func (s *AdminService) apiClients(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 已注册但此刻没接进来的客户端也要可见
-	if s.opts.Bindings != nil {
-		for _, cb := range s.opts.Bindings.ClientSnapshot(r.Context()) {
+	if s.opts.Clients != nil {
+		for _, cb := range s.opts.Clients.ClientSnapshot(r.Context()) {
 			if online[cb.Key] || platform != "" {
 				continue
 			}
@@ -236,8 +235,8 @@ func (s *AdminService) apiClientDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		break
 	}
-	if s.opts.Bindings != nil {
-		if cb, ok := s.opts.Bindings.LookupClient(r.Context(), name); ok {
+	if s.opts.Clients != nil {
+		if cb, ok := s.opts.Clients.LookupClient(r.Context(), name); ok {
 			out.HasStored = true
 			out.Local = cb.Type == store.ClientTypeLocal
 			out.UpdatedAt = cb.UpdatedAt.Format("2006-01-02 15:04:05")
@@ -277,7 +276,7 @@ type apiClientConfigIn struct {
 
 // apiClientConfigSave 保存服务端下发的运维配置。
 func (s *AdminService) apiClientConfigSave(w http.ResponseWriter, r *http.Request) {
-	if s.opts.Bindings == nil {
+	if s.opts.Clients == nil {
 		apiFailKey(w, r, http.StatusNotFound, msgBindingsNotConfigured)
 		return
 	}
@@ -320,7 +319,7 @@ func (s *AdminService) apiClientConfigSave(w http.ResponseWriter, r *http.Reques
 		}
 		raw = string(merged)
 	}
-	if err := s.opts.Bindings.SaveClientServerConfig(r.Context(), name, raw); err != nil {
+	if err := s.opts.Clients.SaveClientServerConfig(r.Context(), name, raw); err != nil {
 		logging.Error("admin: client config save failed", "client", name, "err", err)
 		apiFailKey(w, r, http.StatusInternalServerError, msgSaveStoreFailed)
 		return
@@ -349,7 +348,7 @@ var errClientConfigInvalid = errors.New("existing client config is invalid")
 
 // apiClientHostsSave 保存自定义 Host、IP 段映射与并发上限。
 func (s *AdminService) apiClientHostsSave(w http.ResponseWriter, r *http.Request) {
-	if s.opts.Bindings == nil {
+	if s.opts.Clients == nil {
 		apiFailKey(w, r, http.StatusNotFound, msgBindingsNotConfigured)
 		return
 	}
@@ -389,7 +388,7 @@ func (s *AdminService) apiClientHostsSave(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	err = s.opts.Bindings.UpdateClientServerConfig(r.Context(), name, func(raw string) (string, error) {
+	err = s.opts.Clients.UpdateClientServerConfig(r.Context(), name, func(raw string) (string, error) {
 		obj := map[string]any{}
 		if raw != "" && (!jsonUnmarshalObj(raw, &obj) || obj == nil) {
 			return "", errClientConfigInvalid
@@ -608,7 +607,7 @@ func (s *AdminService) failUserSave(w http.ResponseWriter, r *http.Request, err 
 
 // apiUserSave 登记或覆盖一条用户绑定。
 func (s *AdminService) apiUserSave(w http.ResponseWriter, r *http.Request) {
-	if s.opts.Bindings == nil {
+	if s.opts.Users == nil {
 		apiFailKey(w, r, http.StatusNotFound, msgBindingsNotConfigured)
 		return
 	}
@@ -631,12 +630,12 @@ func (s *AdminService) apiUserSave(w http.ResponseWriter, r *http.Request) {
 		apiFailKey(w, r, http.StatusBadRequest, msgNameClientRequired)
 		return
 	}
-	if err := access.ValidateUserKey(p, key); err != nil {
+	if err := ValidateUserKey(p, key); err != nil {
 		apiFailKey(w, r, http.StatusBadRequest, msgOpFailedDetail, err)
 		return
 	}
 	// 读取、合并、写回在同一把写锁内完成：两个管理员分别改限速与规则不会互相覆盖。
-	saved, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
+	saved, err := s.opts.Users.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if in.SSMethod != nil {
 			if p != store.ProtocolSS {
 				return errSSMethodNotForProtocol
@@ -678,7 +677,7 @@ func (s *AdminService) apiUserDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	deleted, err := s.opts.Bindings.DeleteUser(r.Context(), p, key)
+	deleted, err := s.opts.Users.DeleteUser(r.Context(), p, key)
 	if err != nil {
 		logging.Error("admin: user binding delete failed", "protocol", p, "user_key", key, "err", err)
 		apiFailKey(w, r, http.StatusInternalServerError, msgDeleteStoreFail)
@@ -705,7 +704,7 @@ func (s *AdminService) apiUserStatus(w http.ResponseWriter, r *http.Request) {
 	if raw == "true" || raw == "1" {
 		status = store.UserEnabled
 	}
-	_, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
+	_, err := s.opts.Users.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if cur.Name == "" {
 			return errUserNotRegistered
 		}
@@ -757,7 +756,7 @@ func (s *AdminService) apiUserLimits(w http.ResponseWriter, r *http.Request) {
 		apiFailKey(w, r, http.StatusBadRequest, msgRuleUnknown, userRule)
 		return
 	}
-	_, err = s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
+	_, err = s.opts.Users.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if cur.Name == "" {
 			return errUserNotRegistered
 		}

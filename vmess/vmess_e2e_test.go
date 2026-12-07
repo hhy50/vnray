@@ -6,6 +6,7 @@ package vmess_test
 import (
 	"context"
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"net"
@@ -97,16 +98,16 @@ func runV2RayPluginEndToEnd(t *testing.T, muxer tcp.Muxer) {
 
 	// v2ray 插件：启用 + uuid 路由（uuid 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := access.NewBindings(st)
+	bindings := access.NewUsers(st)
 	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, nil))
 	// 装配层在真实进程里用这条观察者把用户表变更推给验证器；这里照做以复现同一链路。
-	bindings.Watch(func(c access.UserChange) {
+	bindings.Watch(func(c eventbus.UserEvent) {
 		p, err := plugins.Get("v2ray")
 		if err != nil {
 			return
 		}
 		if syncer, ok := p.(plugin.UserSyncer); ok {
-			syncer.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
+			syncer.SyncUser(c)
 		}
 	})
 	if err := plugins.Start(context.Background()); err != nil {
