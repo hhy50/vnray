@@ -36,7 +36,7 @@ func (s *pausedSettingsStore) SetServiceSettings(ctx context.Context, values map
 func newTestServiceConfig(st store.Store, initial config.ServiceSettings) *serviceConfig {
 	cfg := config.DefaultServer()
 	limits := ratelimit.NewRegistry()
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	return newServiceConfig(st, svc, traffic.NewMeter(limits), nil, nil, initial)
 }
 
@@ -177,7 +177,7 @@ func TestServiceConfigPushDoesNotBlockTLSUpdate(t *testing.T) {
 	limits := ratelimit.NewRegistry()
 	cfg := config.DefaultServer()
 	manager := transport.NewSessionManager()
-	svc := NewConnectorService(&cfg, manager, nil, limits)
+	svc := NewConnectorServiceWith(&cfg, manager, nil, limits)
 	conn := &pausedConfigSession{opened: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(conn.release) }) }

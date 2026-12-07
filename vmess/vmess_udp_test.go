@@ -25,7 +25,7 @@ func startUDPTestServer(t *testing.T) string {
 		t.Fatalf("listen: %v", err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := NewServer(v, func(id identity.Identity, target Target, network string, conn *Conn) {
+	s := NewServer(v, func(id identity.Identity, _ string, target Target, network string, conn *Conn) {
 		if network != "udp" {
 			t.Errorf("network = %s, want udp, target=%s", network, target)
 		}

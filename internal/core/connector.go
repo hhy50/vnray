@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hhy50/vnray/internal/authkey"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/ratelimit"
@@ -17,27 +17,12 @@ import (
 	"github.com/hhy50/vnray/internal/transport"
 )
 
-// SessionConfig 是握手期要用的运维配置来源（由 access.Bindings 实现）：
-// 用户与客户端的日志级别在这里取，客户端上报的配置快照与接入密钥的范围校验也经它；
-// 为 nil 时用默认日志级别、不持久化上报快照、按配置文件密钥校验。
-type SessionConfig interface {
-	// ClientRuntime 一次返回该客户端的日志级别、并发上限与待下发的配置快照。
-	ClientRuntime(context.Context, string) transport.ClientRuntime
-	SaveClientReportedConfig(context.Context, string, string) error
-	// MatchClientAuthKey 按范围密钥表判定客户端认证；configured 为 false 表示
-	// 表为空（未配置任何密钥），调用方回退到配置文件的共享密钥。
-	MatchClientAuthKey(context.Context, string, string) (configured, ok bool)
-	// LookupTransportKey returns configured=true even when a managed key cannot be resolved.
-	LookupTransportKey(context.Context, authkey.ID) (authkey.Key, bool, error)
-}
-
 // ConnectorService 提供客户端主端口与用户插件的会话处理。
 // 它把认证与流处理委托给会话管理器（认证成功后由 SessionManager 登记），并驱动心跳、
 // 把用户的转发流桥接到其绑定的客户端。会话登记表由 SessionManager 持有，本服务不另存副本。
 type ConnectorService struct {
 	server              *tcp.Server
 	sessions            *transport.SessionManager
-	bindings            transport.UserRegistry
 	limits              *ratelimit.Registry
 	authKey             string
 	transportEncryption atomic.Bool
@@ -49,15 +34,17 @@ type ConnectorService struct {
 	cancel          context.CancelFunc
 	heartbeatDone   chan struct{}
 	pingWG          sync.WaitGroup
-	// sessionCfg 与 traffic 由装配层注入；为 nil 时用默认日志级别、不落库流量。
-	sessionCfg SessionConfig
-	traffic    *traffic.Meter
+	// traffic 由装配层注入；为 nil 时不落库流量。
+	traffic *traffic.Meter
+	// bindings 是客户端记录、上报快照与接入密钥的唯一入口；nil 时握手不带日志级别
+	// 与下发快照、不持久化上报快照、按配置文件密钥校验。
+	bindings *access.Bindings
 	// rules 是用户出站规则表；nil 时不做规则判定。
 	rules *ruleSet
 }
 
-// SetSessionConfig 注入用户/客户端的运维配置来源（日志级别）。
-func (s *ConnectorService) SetSessionConfig(src SessionConfig) { s.sessionCfg = src }
+// SetBindings 注入访问服务；须在 Start 前调用。
+func (s *ConnectorService) SetBindings(bindings *access.Bindings) { s.bindings = bindings }
 
 // SetRules 注入用户出站规则表；须在 Start 前调用，nil 表示不做规则判定。
 func (s *ConnectorService) SetRules(rules *ruleSet) {
@@ -101,18 +88,12 @@ func (s *ConnectorService) SetTraffic(m *traffic.Meter) {
 	}
 }
 
-// NewConnectorService 创建数据面服务；sessions 为会话管理器（登记与查询入口），
-// bindings 为 nil 时拒绝用户接入，limits 为 nil 时不启用限速。
-func NewConnectorService(cfg *config.Server, sessions *transport.SessionManager, bindings transport.UserRegistry, limits *ratelimit.Registry) *ConnectorService {
-	return NewConnectorServiceWith(cfg, sessions, bindings, limits)
-}
-
-// NewConnectorServiceWith 同 NewConnectorService，并额外接受接入层选项（供测试注入多路复用参数）。
+// NewConnectorServiceWith 创建数据面服务；sessions 为会话管理器（登记与查询入口），
+// users 为 nil 时拒绝用户接入，limits 为 nil 时不启用限速。opts 供测试注入多路复用参数。
 // 心跳初始为内置默认策略（启用、5s/3s），由装配层按运行时服务配置经 ApplyHeartbeat 覆盖。
-func NewConnectorServiceWith(cfg *config.Server, sessions *transport.SessionManager, bindings transport.UserRegistry, limits *ratelimit.Registry, opts ...tcp.Option) *ConnectorService {
+func NewConnectorServiceWith(cfg *config.Server, sessions *transport.SessionManager, bindings *access.Bindings, limits *ratelimit.Registry, opts ...tcp.Option) *ConnectorService {
 	s := &ConnectorService{
 		sessions:        sessions,
-		bindings:        bindings,
 		limits:          limits,
 		authKey:         cfg.Server.Auth.Key,
 		heartbeatReload: make(chan struct{}, 1),
@@ -137,9 +118,6 @@ func (s *ConnectorService) Name() string { return "ConnectorService" }
 
 // Addr 返回实际监听地址；启动前返回构造时传入的地址（传 ":0" 时 Start 后取真实端口）。
 func (s *ConnectorService) Addr() string { return s.server.Addr() }
-
-// Sessions 返回会话管理器：会话登记表与查询的唯一入口。
-func (s *ConnectorService) Sessions() *transport.SessionManager { return s.sessions }
 
 // Start 启动接入，并以组件 ctx 驱动心跳调度。
 func (s *ConnectorService) Start(ctx context.Context) error {
@@ -182,12 +160,6 @@ func (s *ConnectorService) Drain(ctx context.Context) error {
 		}
 	}
 	return err
-}
-
-// clientOf 取出会话携带的客户端视图；只有客户端会话有。
-func clientOf(info *tcp.SessionInfo) *transport.Session {
-	client, _ := info.Meta.(*transport.Session)
-	return client
 }
 
 // onStreamOpen 分派客户端配置上报与用户转发流。

@@ -58,12 +58,12 @@ func TestUserBindingConformance(t *testing.T) {
 			mustSetUser(t, st, UserBinding{Key: "alice", Protocol: ProtocolVNV1, Name: "Alice",
 				Status: UserEnabled, Client: "edge-1",
 				Config: UserConfig{UpLimit: 1024, DownLimit: 2048}})
-			mustSetUser(t, st, UserBinding{Key: "alice", Protocol: ProtocolVMess, Name: "Alice",
+			mustSetUser(t, st, UserBinding{Key: "alice", Protocol: ProtocolVMESS, Name: "Alice",
 				Status: UserEnabled, Client: "edge-2"})
 			mustSetUser(t, st, UserBinding{Key: "bob", Protocol: ProtocolVNV1, Name: "Bob",
 				Status: UserEnabled, Client: "edge-1"})
 
-			got, ok, err := st.GetUser(ctx, ProtocolVMess, "alice")
+			got, ok, err := st.GetUser(ctx, ProtocolVMESS, "alice")
 			if err != nil || !ok {
 				t.Fatalf("get vmess/alice = (%+v, %v, %v), want found", got, ok, err)
 			}
@@ -98,7 +98,7 @@ func TestUserBindingConformance(t *testing.T) {
 			if err != nil {
 				t.Fatalf("list users: %v", err)
 			}
-			want := []string{string(ProtocolVMess) + "/alice", string(ProtocolVNV1) + "/alice", string(ProtocolVNV1) + "/bob"}
+			want := []string{string(ProtocolVMESS) + "/alice", string(ProtocolVNV1) + "/alice", string(ProtocolVNV1) + "/bob"}
 			gotOrder := make([]string, 0, len(items))
 			for _, u := range items {
 				gotOrder = append(gotOrder, string(u.Protocol)+"/"+u.Key)
@@ -125,7 +125,7 @@ func TestUserBindingConformance(t *testing.T) {
 			if _, err := st.DeleteUser(ctx, ProtocolVNV1, "alice"); err != nil {
 				t.Fatalf("delete vn-v1/alice: %v", err)
 			}
-			if _, ok, _ := st.GetUser(ctx, ProtocolVMess, "alice"); !ok {
+			if _, ok, _ := st.GetUser(ctx, ProtocolVMESS, "alice"); !ok {
 				t.Error("deleting vn-v1/alice must not remove vmess/alice")
 			}
 
@@ -180,20 +180,20 @@ func TestParseClientConfig(t *testing.T) {
 	}
 }
 
-// TestUserConfigConcurrency 覆盖 UserConfig 并发字段的编码往返与零值判断。
-func TestUserConfigConcurrency(t *testing.T) {
-	cfg := ParseUserConfig(`{"up_limit":1024,"concurrency":32}`)
-	if cfg.Concurrency != 32 {
-		t.Fatalf("concurrency = %d, want 32", cfg.Concurrency)
+// TestUserConfigEncode 覆盖用户配置的读回与编码：零值编码成空串，非零按 JSON 落库。
+func TestUserConfigEncode(t *testing.T) {
+	var cfg UserConfig
+	if err := cfg.Scan(`{"up_limit":1024,"log_level":"warn"}`); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UpLimit != 1024 || cfg.LogLevel != "warn" {
+		t.Fatalf("scan = %+v", cfg)
 	}
 	if enc := (UserConfig{UpLimit: 10}).Encode(); enc != `{"up_limit":10}` {
-		t.Fatalf("encode without concurrency = %q", enc)
+		t.Fatalf("encode = %q", enc)
 	}
 	if (UserConfig{}).Encode() != "" {
 		t.Fatal("all-zero config should encode to empty string")
-	}
-	if (UserConfig{Concurrency: 5}).Encode() == "" {
-		t.Fatal("config with concurrency must not encode to empty string")
 	}
 }
 
@@ -228,7 +228,7 @@ func TestClientBindingConformance(t *testing.T) {
 			mustSetClient(t, st, ClientBinding{Key: "edge-2", Type: ClientTypeProxy,
 				ServerConfig: `{"log_level":"info"}`})
 			third, _, _ := st.GetClient(ctx, "edge-2")
-			// Store 是全量 upsert：没传的列就是清空，两列的"保留"语义由 admin.Bindings
+			// Store 是全量 upsert：没传的列就是清空，两列的"保留"语义由 access.Bindings
 			// 的读改写保证（见 admin 包的 SaveClientReportedConfig 测试）。
 			if third.ServerConfig != `{"log_level":"info"}` || third.Config != "" {
 				t.Fatalf("after server-side update: config=%q server_config=%q, want config cleared",
@@ -270,7 +270,7 @@ func TestPluginStateTable(t *testing.T) {
 			st := open(t)
 
 			if err := st.SetPlugin(ctx, PluginState{Name: "v2ray", Status: PluginEnabled,
-				Config: PluginConfig{Ports: map[Protocol]int{ProtocolVMess: 11120, ProtocolVLESS: 11121}}}); err != nil {
+				Config: PluginConfig{Ports: map[Protocol]int{ProtocolVMESS: 11120, ProtocolVLESS: 11121}}}); err != nil {
 				t.Fatalf("set plugin: %v", err)
 			}
 			got, ok, err := st.GetPlugin(ctx, "v2ray")
@@ -280,7 +280,7 @@ func TestPluginStateTable(t *testing.T) {
 			if got.Status != PluginEnabled {
 				t.Errorf("plugin status = %q, want %q", got.Status, PluginEnabled)
 			}
-			if got.Config.Ports[ProtocolVMess] != 11120 || got.Config.Ports[ProtocolVLESS] != 11121 {
+			if got.Config.Ports[ProtocolVMESS] != 11120 || got.Config.Ports[ProtocolVLESS] != 11121 {
 				t.Errorf("plugin ports = %v, want vmess=11120 vless=11121", got.Config.Ports)
 			}
 

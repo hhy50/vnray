@@ -5,6 +5,7 @@ package vmess_test
 
 import (
 	"context"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"net"
@@ -16,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
@@ -88,7 +88,7 @@ func runV2RayPluginEndToEnd(t *testing.T, muxer tcp.Muxer) {
 	go func() { _ = agent.Serve() }()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for svc.Sessions().ClientCount() == 0 {
+	for sessions.ClientCount() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("client session never registered")
 		}
@@ -97,10 +97,10 @@ func runV2RayPluginEndToEnd(t *testing.T, muxer tcp.Muxer) {
 
 	// v2ray 插件：启用 + uuid 路由（uuid 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := admin.NewBindings(st)
-	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, svc.Sessions(), nil))
+	bindings := access.NewBindings(st)
+	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, nil))
 	// 装配层在真实进程里用这条观察者把用户表变更推给验证器；这里照做以复现同一链路。
-	bindings.Watch(func(c admin.UserChange) {
+	bindings.Watch(func(c access.UserChange) {
 		p, err := plugins.Get("v2ray")
 		if err != nil {
 			return
@@ -124,8 +124,8 @@ func runV2RayPluginEndToEnd(t *testing.T, muxer tcp.Muxer) {
 		t.Fatalf("enable v2ray: %v", err)
 	}
 	// 与生产一致：uuid 用户经用户表登记，插件靠观察者跟随。
-	if err := bindings.PutUser(context.Background(), store.UserBinding{
-		Key: e2eUUID, Protocol: store.ProtocolVMess, Name: "e2e-vmess",
+	if err := bindings.SaveUser(context.Background(), store.UserBinding{
+		Key: e2eUUID, Protocol: store.ProtocolVMESS, Name: "e2e-vmess",
 		Status: store.UserEnabled, Client: "test:edge",
 	}); err != nil {
 		t.Fatalf("register uuid: %v", err)

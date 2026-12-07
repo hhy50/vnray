@@ -27,7 +27,7 @@ func TestInitialStates(t *testing.T) {
 	if len(states) != 1 {
 		t.Fatalf("states: %+v", states)
 	}
-	if states[0].Status != store.PluginEnabled || states[0].Config.Ports[store.ProtocolVMess] != defaultVMessPort || states[0].Config.Ports[store.ProtocolVLESS] != defaultVLESSPort {
+	if states[0].Status != store.PluginEnabled || states[0].Config.Ports[store.ProtocolVMESS] != defaultVMessPort || states[0].Config.Ports[store.ProtocolVLESS] != defaultVLESSPort {
 		t.Fatalf("v2ray: %+v", states[0])
 	}
 	if _, err := InitialStates([]string{"unknown"}); err == nil {

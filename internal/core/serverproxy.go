@@ -183,9 +183,9 @@ func syncLocalClient(ctx context.Context, st store.Store, b *access.Bindings, en
 		if b == nil {
 			return
 		}
-		if err := b.SetClient(ctx, access.ClientBinding{
-			ClientKey:  transport.LocalClientName,
-			ClientType: store.ClientTypeLocal,
+		if err := b.SetClient(ctx, store.ClientBinding{
+			Key:  transport.LocalClientName,
+			Type: store.ClientTypeLocal,
 		}); err != nil {
 			logging.Warn("server proxy: register local exit failed", "err", err)
 		}

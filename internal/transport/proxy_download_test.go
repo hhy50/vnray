@@ -32,11 +32,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/acl"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/ratelimit"
@@ -117,11 +119,12 @@ func testServerConfig(authKey string) *config.Server {
 
 type testPlane struct {
 	*core.ConnectorService
+	sessions *transport.SessionManager
 	userAddr string
 }
 
 // startPlane 起客户端与用户的独立监听并登记收尾。
-func startPlane(t *testing.T, popts planeOptions, registry transport.UserRegistry) *testPlane {
+func startPlane(t *testing.T, popts planeOptions, registry *access.Bindings) *testPlane {
 	t.Helper()
 
 	mgr := transport.NewSessionManager()
@@ -142,12 +145,12 @@ func startPlane(t *testing.T, popts planeOptions, registry transport.UserRegistr
 			t.Errorf("drain data plane: %v", err)
 		}
 	})
-	users := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(mgr, registry, nil, mgr), tcp.WithSessionConfig(popts.sessionConfig), tcp.WithMuxer(popts.muxer))
+	users := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(mgr, registry, mgr), tcp.WithSessionConfig(popts.sessionConfig), tcp.WithMuxer(popts.muxer))
 	if err := users.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = users.Stop(context.Background()) })
-	return &testPlane{ConnectorService: plane, userAddr: users.Addr()}
+	return &testPlane{ConnectorService: plane, sessions: mgr, userAddr: users.Addr()}
 }
 
 // waitClientSession 轮询会话管理器，直到出现第一条客户端会话（替代旧的事件收集器）。
@@ -212,8 +215,8 @@ func newProxyHarnessWith(t *testing.T, dispatcher dispatch.Dispatcher, handler h
 
 	// 端口交给内核分配：服务在 Start 之后回读真实端口，
 	// 不必用"先占端口再释放"那种带竞争窗口的写法。
-	plane := startPlane(t, popts, stubUserRegistry{limitedUserKey: "default:c1"})
-	h.sessions = plane.Sessions()
+	plane := startPlane(t, popts, newUserBindings(t, map[string]string{limitedUserKey: "default:c1"}))
+	h.sessions = plane.sessions
 	h.addr = plane.userAddr
 
 	client, err := client.Dial(plane.Addr(), dispatcher, dopts)
@@ -283,14 +286,6 @@ func (h *proxyHarness) fetchThroughProxy(t *testing.T, dest dispatch.Destination
 		return nil, err
 	}
 	return &proxiedRequest{Response: resp, closer: fwd}, nil
-}
-
-// stubUserRegistry 是最小 UserRegistry：静态 user_key → 客户端 绑定（一律视为启用）。
-type stubUserRegistry map[string]string
-
-func (r stubUserRegistry) UserFor(_ context.Context, key string) (transport.UserAccess, bool) {
-	c, ok := r[key]
-	return transport.UserAccess{Client: c, Name: key, Active: true}, ok
 }
 
 // limitedUserKey 是 harness 里用户出示的密钥；注册表把它绑定到客户端 c1。
@@ -400,16 +395,16 @@ func TestUserForwardDownload(t *testing.T) {
 	})
 
 	limits := ratelimit.NewRegistry()
-	// 绑定表的键是裸 user_key；限速注册表的身份键由 ratelimit.Identity 从协议派生，
-	// 这里同样用 Identity 构造，避免两边的前缀各写一遍而漂移。
-	registry := stubUserRegistry{
+	// 绑定表的键是裸 user_key；限速注册表的键用 (protocol, key) 值对象，两边都取
+	// store.ProtocolVNV1 + 裸键，避免两边各写一遍而漂移。
+	registry := newUserBindings(t, map[string]string{
 		"unlim": "default:c1",
 		"10m":   "default:c1",
 		"1m":    "default:c1",
 		"100k":  "default:c1",
-	}
+	})
 	plane := startPlane(t, planeOptions{authKey: testAuthKey, limits: limits}, registry)
-	mgr := plane.Sessions()
+	mgr := plane.sessions
 
 	origin := httptest.NewServer(handler)
 	t.Cleanup(origin.Close)
@@ -447,7 +442,8 @@ func TestUserForwardDownload(t *testing.T) {
 	}
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
-			limits.Apply(ratelimit.Identity(store.ProtocolVNV1, sc.key), sc.upKB*1024, sc.downKB*1024)
+			limits.Apply(identity.Identity{Protocol: string(store.ProtocolVNV1), Key: sc.key},
+				sc.upKB*1024, sc.downKB*1024)
 			u, err := userclient.Dial(plane.userAddr,
 				protocol.UserAuthRequest{Key: sc.key}, nil, nil)
 			if err != nil {
@@ -644,7 +640,7 @@ func TestAuthHandshake(t *testing.T) {
 				if derr := plane.Drain(ctx); derr != nil {
 					t.Errorf("drain data plane: %v", derr)
 				}
-				if n := plane.Sessions().ClientCount(); n != 0 {
+				if n := plane.sessions.ClientCount(); n != 0 {
 					t.Fatalf("server registered %d session(s) despite rejected auth", n)
 				}
 				return
@@ -658,7 +654,7 @@ func TestAuthHandshake(t *testing.T) {
 			// testClientInfo 返回 client 项目的 ClientInfo 副本；服务端登记的是
 			// 本包类型，字段逐项一致即可（跨包类型不能直接 DeepEqual，先转换）。
 			want := protocol.ClientInfo(testClientInfo())
-			if got := waitClientSession(t, plane.Sessions()).Info(); !reflect.DeepEqual(got, want) {
+			if got := waitClientSession(t, plane.sessions).Info(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("reported client info = %+v, want %+v", got, want)
 			}
 		})

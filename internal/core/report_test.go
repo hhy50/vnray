@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/hhy50/vnray/internal/store"
 	"net"
 	"reflect"
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/secure"
 	"github.com/hhy50/vnray/internal/tcp"
+	"github.com/hhy50/vnray/internal/transport"
 )
 
 func TestClientReportIdentityFields(t *testing.T) {
@@ -28,7 +29,7 @@ func TestClientReportIdentityFields(t *testing.T) {
 				}
 				fallback = ""
 			}
-			svc := newSecureTestServer(t, b, fallback)
+			svc, _ := newSecureTestServer(t, b, fallback)
 			for _, tc := range []struct {
 				group string
 				name  string
@@ -137,7 +138,7 @@ func exchangeReport(t *testing.T, session tcp.Session, info protocol.ClientInfo)
 func TestConfigReportsRefreshMetadataAndConfig(t *testing.T) {
 	b := testBindings(t)
 	key := authkey.Generate()
-	svc := newSecureTestServer(t, b, key)
+	svc, mgr := newSecureTestServer(t, b, key)
 	session := newReportSession(t, svc, key)
 	info := protocol.ClientInfo{Group: "team", Name: "edge", Hostname: "initial"}
 	first, err := exchangeReport(t, session, info)
@@ -160,8 +161,8 @@ func TestConfigReportsRefreshMetadataAndConfig(t *testing.T) {
 	if second.Config.Revision <= first.Config.Revision || len(second.Config.ClientConfig.CustomHosts) != 1 {
 		t.Fatalf("server config did not refresh: %+v", second.Config)
 	}
-	live, ok := svc.Sessions().SessionByName(info.ClientKey())
-	if !ok || clientOf(live).Info().Hostname != "updated" {
+	live, ok := mgr.SessionByName(info.ClientKey())
+	if !ok || transport.ClientOf(live).Info().Hostname != "updated" {
 		t.Fatal("live metadata did not refresh")
 	}
 	binding, _ = b.LookupClient(context.Background(), info.ClientKey())
@@ -169,7 +170,7 @@ func TestConfigReportsRefreshMetadataAndConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(binding.Config), &saved); err != nil || saved.Hostname != "updated" || saved.Group != "team" || saved.Name != "edge" {
 		t.Fatalf("saved metadata: %+v, %v", saved, err)
 	}
-	if svc.Sessions().ClientCount() != 1 {
+	if mgr.ClientCount() != 1 {
 		t.Fatal("repeated report created another client")
 	}
 }
@@ -182,7 +183,7 @@ func TestConfigReportAuthorization(t *testing.T) {
 			if err := b.SetAuthKey(context.Background(), key, "*"); err != nil {
 				t.Fatal(err)
 			}
-			svc := newSecureTestServer(t, b, "")
+			svc, _ := newSecureTestServer(t, b, "")
 			session := newReportSession(t, svc, key)
 			info := protocol.ClientInfo{Group: "team", Name: "edge", Hostname: "original"}
 			if reply, err := exchangeReport(t, session, info); err != nil || !reply.OK {
@@ -223,11 +224,11 @@ func TestConfigReportAuthorization(t *testing.T) {
 func TestClientReportsSameNameAcrossGroups(t *testing.T) {
 	b := testBindings(t)
 	key := authkey.Generate()
-	svc := newSecureTestServer(t, b, key)
+	svc, mgr := newSecureTestServer(t, b, key)
 	for i, group := range []string{"office", "lab"} {
 		info := protocol.ClientInfo{Group: group, Name: "edge"}
 		settings := fmt.Sprintf(`{"concurrency":%d,"custom_hosts":[{"domain":"test.local","ip":"127.0.0.%d"}]}`, i+1, i+2)
-		if err := b.SetClient(context.Background(), admin.ClientBinding{ClientKey: info.ClientKey(), ServerConfig: settings}); err != nil {
+		if err := b.SetClient(context.Background(), store.ClientBinding{Key: info.ClientKey(), ServerConfig: settings}); err != nil {
 			t.Fatal(err)
 		}
 		session := newReportSession(t, svc, key)
@@ -241,8 +242,8 @@ func TestClientReportsSameNameAcrossGroups(t *testing.T) {
 				t.Fatalf("wrong configuration for %s: %+v", group, hosts)
 			}
 		}
-		live, ok := svc.Sessions().SessionByName(info.ClientKey())
-		if !ok || clientOf(live).ClientConcurrency() != i+1 || clientOf(live).Info().Group != group {
+		live, ok := mgr.SessionByName(info.ClientKey())
+		if !ok || transport.ClientOf(live).ClientConcurrency() != i+1 || transport.ClientOf(live).Info().Group != group {
 			t.Fatalf("wrong live client for %s", group)
 		}
 		binding, ok := b.LookupClient(context.Background(), info.ClientKey())
@@ -251,7 +252,7 @@ func TestClientReportsSameNameAcrossGroups(t *testing.T) {
 			t.Fatalf("wrong stored client for %s: %+v", group, binding)
 		}
 	}
-	if svc.Sessions().ClientCount() != 2 {
+	if mgr.ClientCount() != 2 {
 		t.Fatal("clients in different groups replaced each other")
 	}
 }

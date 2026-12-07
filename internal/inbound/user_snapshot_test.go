@@ -140,7 +140,7 @@ func TestInboundRestorePropagatesUserReadFailure(t *testing.T) {
 			t.Run(name+"/"+failure, func(t *testing.T) {
 				st := &failingUserListStore{Store: seedTestStore(t)}
 				port := freePort(t)
-				state := store.PluginState{Name: name, Status: store.PluginEnabled, Config: store.PluginConfig{Ports: map[store.Protocol]int{store.ProtocolSS: port, store.ProtocolVMess: port, store.ProtocolVLESS: freePort(t)}}}
+				state := store.PluginState{Name: name, Status: store.PluginEnabled, Config: store.PluginConfig{Ports: map[store.Protocol]int{store.ProtocolSS: port, store.ProtocolVMESS: port, store.ProtocolVLESS: freePort(t)}}}
 				if err := st.SetPlugin(context.Background(), state); err != nil {
 					t.Fatal(err)
 				}

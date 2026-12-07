@@ -138,7 +138,6 @@ export const api = {
     body: {
       up_kbps: number
       down_kbps: number
-      concurrency: number
       log_level: string
       rule: string
     },

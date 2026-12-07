@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/tcp"
 	"github.com/hhy50/vnray/internal/traffic"
@@ -67,6 +68,8 @@ type Manager struct {
 	plugins map[string]Plugin
 	gate    *DrainGate
 	cancel  context.CancelFunc
+
+	events eventbus.Bus[eventbus.PluginEvent]
 }
 
 // TrafficConsumer 接收入站流量记账器。
@@ -161,6 +164,14 @@ func (m *Manager) SyncUser(p store.Protocol, key, client string, status store.Us
 			s.SyncUser(p, key, client, status, deleted)
 		}
 	}
+}
+
+// WatchPlugins 注册插件状态变更监听；须在服务启动前调用。
+func (m *Manager) WatchPlugins(fn func(eventbus.PluginEvent)) { m.events.Subscribe(fn) }
+
+// NotifyPlugin 发布一次插件状态变更；由触发变更的写口在操作成功后调用。
+func (m *Manager) NotifyPlugin(name string, action eventbus.PluginAction) {
+	m.events.Publish(eventbus.PluginEvent{Name: name, Action: action})
 }
 
 // NewRegistry 创建已由装配层构造的插件注册表。

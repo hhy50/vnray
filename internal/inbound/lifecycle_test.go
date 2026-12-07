@@ -3,7 +3,6 @@ package inbound
 import (
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -14,10 +13,7 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/config"
-	"github.com/hhy50/vnray/internal/logging"
-	"github.com/hhy50/vnray/internal/mux"
 	"github.com/hhy50/vnray/internal/plugin"
-	"github.com/hhy50/vnray/internal/ratelimit"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
 	"gorm.io/gorm"
@@ -80,7 +76,7 @@ func TestV2RaySetSinglePortAndPersistenceFailure(t *testing.T) {
 	}
 	unchanged := p.inbound(store.ProtocolVLESS).run
 	nextPort := freePort(t)
-	if err := p.SetPorts(context.Background(), map[store.Protocol]int{store.ProtocolVMess: nextPort}); err != nil {
+	if err := p.SetPorts(context.Background(), map[store.Protocol]int{store.ProtocolVMESS: nextPort}); err != nil {
 		t.Fatal(err)
 	}
 	if p.inbound(store.ProtocolVLESS).run != unchanged {
@@ -95,7 +91,7 @@ func TestV2RaySetSinglePortAndPersistenceFailure(t *testing.T) {
 	}
 	failedPort := freePort(t)
 	st.fail.Store(true)
-	if err := p.SetPorts(context.Background(), map[store.Protocol]int{store.ProtocolVMess: failedPort}); !errors.Is(err, errPluginSave) {
+	if err := p.SetPorts(context.Background(), map[store.Protocol]int{store.ProtocolVMESS: failedPort}); !errors.Is(err, errPluginSave) {
 		t.Fatalf("set ports: %v", err)
 	}
 	assertPluginPort(t, nextPort, true)
@@ -205,46 +201,6 @@ func TestVLESSTLSChangePreservesListener(t *testing.T) {
 	}
 }
 
-func TestPluginDrainCancelsQueuedConnections(t *testing.T) {
-	const uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
-	limits := ratelimit.NewRegistry()
-	identity := ratelimit.Identity(store.ProtocolVLESS, uuid)
-	limits.Concurrency(identity, 1)
-	gate := limits.Gate(identity)
-	if err := gate.Acquire(nil); err != nil {
-		t.Fatal(err)
-	}
-	defer gate.Release()
-	p := NewV2RayPlugin(seedTestStore(t), nil, &stubExitResolver{local: newRecordingExit()}, limits)
-	t.Cleanup(func() { drainPlugin(t, p) })
-	port := freePort(t)
-	if err := p.Enable(context.Background(), map[string]string{"vmess_port": strconv.Itoa(freePort(t)), "vless_port": strconv.Itoa(port)}); err != nil {
-		t.Fatal(err)
-	}
-	p.SyncUser(store.ProtocolVLESS, uuid, transport.LocalClientName, store.UserEnabled, false)
-	conn := dialVLESS(t, port, uuid, "example.com", 443)
-	old := p.inbound(store.ProtocolVLESS).run
-	if err := p.SetPorts(context.Background(), map[store.Protocol]int{store.ProtocolVLESS: freePort(t)}); err != nil {
-		t.Fatal(err)
-	}
-	drainPlugin(t, p)
-	select {
-	case <-old.Done():
-	default:
-		t.Fatal("old listener still running")
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
-	var b [1]byte
-	if _, err := conn.Read(b[:]); err == nil {
-		t.Fatal("queued connection remained open")
-	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatal("drain left queued connection blocked")
-	}
-	if err := p.Enable(context.Background(), map[string]string{"vmess_port": strconv.Itoa(freePort(t)), "vless_port": strconv.Itoa(freePort(t))}); !errors.Is(err, plugin.ErrDraining) {
-		t.Fatalf("enable after drain: %v", err)
-	}
-}
-
 func TestPluginStopKeepsEstablishedConnection(t *testing.T) {
 	const uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
 	exit := newRecordingExit()
@@ -294,61 +250,4 @@ func TestManagerPropagatesRestoreFailure(t *testing.T) {
 		t.Fatal("restore status lacks failure")
 	}
 	drainPlugin(t, p)
-}
-
-type observingMuxHandler struct {
-	tunnel   *muxTunnel
-	entered  chan struct{}
-	finished chan struct{}
-}
-
-func (h *observingMuxHandler) Open(target mux.Target, conn *mux.Conn) {
-	close(h.entered)
-	defer close(h.finished)
-	h.tunnel.Open(target, conn)
-}
-
-func TestMuxDisconnectCancelsPluginQueue(t *testing.T) {
-	limits := ratelimit.NewRegistry()
-	limits.Concurrency("mux-user", 1)
-	gate := limits.Gate("mux-user")
-	if err := gate.Acquire(nil); err != nil {
-		t.Fatal(err)
-	}
-	defer gate.Release()
-	handler := &observingMuxHandler{
-		tunnel:  &muxTunnel{log: logging.NewScoped(""), limits: limits, identity: "mux-user", sess: newRecordingExit()},
-		entered: make(chan struct{}), finished: make(chan struct{}),
-	}
-	client, peer := net.Pipe()
-	defer client.Close()
-	done := make(chan error, 1)
-	go func() { done <- mux.NewServer(handler).Serve(peer) }()
-	meta := []byte{0, 1, mux.StatusNew, 0, mux.NetworkTCP, 0, 80, 1, 127, 0, 0, 1}
-	frame := make([]byte, 2, len(meta)+2)
-	binary.BigEndian.PutUint16(frame, uint16(len(meta)))
-	frame = append(frame, meta...)
-	_ = client.SetWriteDeadline(time.Now().Add(time.Second))
-	if _, err := client.Write(frame); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-handler.entered:
-	case <-time.After(time.Second):
-		t.Fatal("mux handler did not start")
-	}
-	_ = client.Close()
-	select {
-	case <-handler.finished:
-	case <-time.After(time.Second):
-		t.Fatal("mux disconnect left plugin queue blocked")
-	}
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("mux server did not wait and exit")
-	}
-	if gate.Usage() != 1 {
-		t.Fatalf("queued handler changed held slot: %d", gate.Usage())
-	}
 }

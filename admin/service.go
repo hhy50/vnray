@@ -21,11 +21,15 @@ import (
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
+	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
 )
 
 // shutdownTimeout 是 Web 管理端优雅退出的最长等待。
 const shutdownTimeout = 5 * time.Second
+
+// dbTimeout 是单次读写绑定表的最长等待：管理请求不能因库慢而无限挂住。
+const dbTimeout = 5 * time.Second
 
 // AdminOptions 是管理面服务的构造选项。
 type AdminOptions struct {
@@ -462,7 +466,7 @@ func (s *AdminService) pluginsList() []plugin.Status {
 }
 
 // bindings 返回转发绑定快照。
-func (s *AdminService) bindings(ctx context.Context) []Binding {
+func (s *AdminService) bindings(ctx context.Context) []store.UserBinding {
 	if s.opts.Bindings == nil {
 		return nil
 	}

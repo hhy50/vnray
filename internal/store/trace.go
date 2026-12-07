@@ -49,7 +49,7 @@ func (s tracedStore) GORM() *gorm.DB {
 }
 
 func (s tracedStore) SetUser(ctx context.Context, b UserBinding) (err error) {
-	defer traceQuery(time.Now(), "SetUser", string(b.Protocol)+" "+b.Key, &err)
+	defer traceQuery(time.Now(), "SaveUser", string(b.Protocol)+" "+b.Key, &err)
 	return s.Store.SetUser(ctx, b)
 }
 

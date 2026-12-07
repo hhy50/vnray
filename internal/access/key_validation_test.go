@@ -15,7 +15,7 @@ func TestValidateUserKey(t *testing.T) {
 			t.Fatalf("%s accepted an empty key", protocol)
 		}
 	}
-	for _, protocol := range []store.Protocol{store.ProtocolVMess, store.ProtocolVLESS} {
+	for _, protocol := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS} {
 		if err := ValidateUserKey(protocol, "b831381d-6324-4d53-ad4f-8cda48b30811"); err != nil {
 			t.Fatalf("%s valid uuid: %v", protocol, err)
 		}

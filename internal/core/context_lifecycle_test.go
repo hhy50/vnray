@@ -15,7 +15,7 @@ import (
 func TestConnectorDuplicateStartKeepsRunningContext(t *testing.T) {
 	key := authkey.Generate()
 	b := testBindings(t)
-	svc := newSecureTestServer(t, b, key)
+	svc, _ := newSecureTestServer(t, b, key)
 	original := svc.context()
 	second, cancel := context.WithCancel(context.Background())
 	cancel()

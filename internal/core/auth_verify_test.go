@@ -3,22 +3,22 @@ package core
 import (
 	"context"
 	"errors"
+	"github.com/hhy50/vnray/internal/access"
 	"path/filepath"
 	"testing"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/store"
 )
 
 // testBindings 在临时目录开一个 sqlite 库并包成绑定表门面，测试结束自动关闭。
-func testBindings(t *testing.T) *admin.Bindings {
+func testBindings(t *testing.T) *access.Bindings {
 	t.Helper()
 	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return admin.NewBindings(st)
+	return access.NewBindings(st)
 }
 
 // authKeySeed 是 verifyKey 用例的一条种子密钥。
@@ -34,7 +34,7 @@ func TestVerifyKeyScopedKeys(t *testing.T) {
 				t.Fatalf("seed auth key %q: %v", k.key, err)
 			}
 		}
-		return &ConnectorService{authKey: shared, sessionCfg: b}
+		return &ConnectorService{authKey: shared, bindings: b}
 	}
 
 	for _, tt := range []struct {

@@ -60,7 +60,7 @@ Architecturally, this may look like installing a V2Ray server inside the client 
 - **Link encryption** — The tunnel between client and server defaults to ChaCha20-Poly1305 AEAD and can be turned off in the admin console.
 - **User egress rules** — Reject/direct lists are enforced by the server and apply to all inbound protocols.
 - **Routing and host mapping** — Client-side direct rules and domain-to-IP mappings, pushed hot from the admin console.
-- **Bandwidth and concurrency controls** — Limit upload/download bandwidth and concurrent connections per user.
+- **Bandwidth controls** — Limit upload/download bandwidth per user.
 - **Admin console** — Manage users, plugins, keys, and port mappings online, with live logs and user/host monitoring in English and Chinese. Monitoring offers a list, per-user charts and expanded dialogs, with configurable sampling and history retention.
 - **Persistent storage** — SQLite (default) or MySQL.
 
@@ -140,7 +140,7 @@ The example configuration is intended for local verification and contains public
 - Change the admin username and password.
 - Generate new client keys with per-client or per-group scopes and remove the bootstrap key.
 - Open only the ports you actually need and restrict access to the admin console.
-- Set reasonable bandwidth, concurrency, and client access limits for each user.
+- Set reasonable bandwidth and client access limits for each user.
 - For production use, prefer VLESS with TLS and protect certificates and private keys carefully.
 
 ## Documentation

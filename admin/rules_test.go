@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"github.com/hhy50/vnray/internal/access"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -152,24 +153,24 @@ func TestAPIUserRuleField(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	s.opts.Bindings = NewBindings(st)
-	if err := s.opts.Bindings.(*Bindings).SetUser(context.Background(), Binding{
-		UserKey: "alice", Protocol: store.ProtocolVNV1, Name: "alice",
+	s.opts.Bindings = access.NewBindings(st)
+	if err := s.opts.Bindings.(*access.Bindings).SaveUser(context.Background(), store.UserBinding{
+		Key: "alice", Protocol: store.ProtocolVNV1, Name: "alice",
 		Status: store.UserEnabled, Client: "edge-1",
 	}); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
 	h := s.wrapOps(s.buildOpsMux())
 
-	body := `{"up_kbps":0,"down_kbps":0,"concurrency":0,"log_level":"info","rule":"office"}`
+	body := `{"up_kbps":0,"down_kbps":0,"log_level":"info","rule":"office"}`
 	if rec := doJSON(t, h, s.auth, http.MethodPut, "/admin/ops/api/users/limits?protocol=vn-v1&key=alice", body); rec.Code != http.StatusOK {
 		t.Fatalf("save user rule = %d, body: %s", rec.Code, rec.Body.String())
 	}
-	if got, ok := s.opts.Bindings.Lookup(context.Background(), store.ProtocolVNV1, "alice"); !ok || got.Config.Rule != "office" {
+	if got, ok := s.opts.Bindings.LookupUser(context.Background(), store.ProtocolVNV1, "alice"); !ok || got.Config.Rule != "office" {
 		t.Fatalf("user rule = %q, want office", got.Config.Rule)
 	}
 
-	body = `{"up_kbps":0,"down_kbps":0,"concurrency":0,"log_level":"info","rule":"ghost"}`
+	body = `{"up_kbps":0,"down_kbps":0,"log_level":"info","rule":"ghost"}`
 	if rec := doJSON(t, h, s.auth, http.MethodPut, "/admin/ops/api/users/limits?protocol=vn-v1&key=alice", body); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown rule = %d, want 400", rec.Code)
 	}
@@ -186,14 +187,14 @@ func TestAPIUserSaveRule(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	s.opts.Bindings = NewBindings(st)
+	s.opts.Bindings = access.NewBindings(st)
 	h := s.wrapOps(s.buildOpsMux())
 
 	body := `{"protocol":"vn-v1","user_key":"bob","name":"bob","client":"edge-1","enabled":true,"rule":"office"}`
 	if rec := doJSON(t, h, s.auth, http.MethodPost, "/admin/ops/api/users", body); rec.Code != http.StatusOK {
 		t.Fatalf("create user with rule = %d, body: %s", rec.Code, rec.Body.String())
 	}
-	if got, ok := s.opts.Bindings.Lookup(context.Background(), store.ProtocolVNV1, "bob"); !ok || got.Config.Rule != "office" {
+	if got, ok := s.opts.Bindings.LookupUser(context.Background(), store.ProtocolVNV1, "bob"); !ok || got.Config.Rule != "office" {
 		t.Fatalf("user rule = %q, want office", got.Config.Rule)
 	}
 
@@ -202,7 +203,7 @@ func TestAPIUserSaveRule(t *testing.T) {
 	if rec := doJSON(t, h, s.auth, http.MethodPost, "/admin/ops/api/users", body); rec.Code != http.StatusOK {
 		t.Fatalf("resave user = %d, body: %s", rec.Code, rec.Body.String())
 	}
-	if got, _ := s.opts.Bindings.Lookup(context.Background(), store.ProtocolVNV1, "bob"); got.Config.Rule != "office" || got.Name != "bob-2" {
+	if got, _ := s.opts.Bindings.LookupUser(context.Background(), store.ProtocolVNV1, "bob"); got.Config.Rule != "office" || got.Name != "bob-2" {
 		t.Fatalf("rule lost on resave: %+v", got)
 	}
 

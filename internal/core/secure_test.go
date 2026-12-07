@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/hhy50/vnray/internal/access"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
@@ -32,7 +32,7 @@ func TestTransportEncryptionHotReload(t *testing.T) {
 	if err := b.SetAuthKey(context.Background(), keyText, "team:*"); err != nil {
 		t.Fatal(err)
 	}
-	svc := newSecureTestServer(t, b, "")
+	svc, _ := newSecureTestServer(t, b, "")
 	settings := config.DefaultServiceSettings()
 	settings.Heartbeat.Enabled = false
 	runtime := newServiceConfig(testStore(t), svc, traffic.NewMeter(ratelimit.NewRegistry()), nil, nil, settings)
@@ -122,13 +122,14 @@ func TestTransportEncryptionHotReload(t *testing.T) {
 	}
 }
 
-func newSecureTestServer(t *testing.T, b *admin.Bindings, fallback string) *ConnectorService {
+func newSecureTestServer(t *testing.T, b *access.Bindings, fallback string) (*ConnectorService, *transport.SessionManager) {
 	t.Helper()
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = fallback
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), b, nil)
-	svc.SetSessionConfig(b)
+	mgr := transport.NewSessionManager()
+	svc := NewConnectorServiceWith(&cfg, mgr, b, nil)
+	svc.SetBindings(b)
 	svc.ApplyHeartbeat(0, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := svc.Start(ctx); err != nil {
@@ -143,7 +144,7 @@ func newSecureTestServer(t *testing.T, b *admin.Bindings, fallback string) *Conn
 			t.Error(err)
 		}
 	})
-	return svc
+	return svc, mgr
 }
 
 func TestEncryptedScopedClient(t *testing.T) {
@@ -152,7 +153,7 @@ func TestEncryptedScopedClient(t *testing.T) {
 	if err := b.SetAuthKey(context.Background(), key, "team:*"); err != nil {
 		t.Fatal(err)
 	}
-	svc := newSecureTestServer(t, b, fallback)
+	svc, _ := newSecureTestServer(t, b, fallback)
 	for _, tc := range []struct {
 		name, key string
 		allow     bool
@@ -190,7 +191,7 @@ func TestPlaintextClientRejected(t *testing.T) {
 func testUnprovenClientRejected(t *testing.T, encrypted bool) {
 	t.Helper()
 	key := authkey.Generate()
-	svc := newSecureTestServer(t, testBindings(t), key)
+	svc, mgr := newSecureTestServer(t, testBindings(t), key)
 	svc.ApplyTransportEncryption(encrypted)
 	raw, err := net.DialTimeout("tcp", svc.Addr(), time.Second)
 	if err != nil {
@@ -225,7 +226,7 @@ func testUnprovenClientRejected(t *testing.T, encrypted bool) {
 			t.Fatalf("plaintext client accepted: %v", err)
 		}
 	}
-	if svc.Sessions().ClientCount() != 0 {
+	if mgr.ClientCount() != 0 {
 		t.Fatal("plaintext client registered")
 	}
 }
@@ -239,7 +240,7 @@ func TestTransportIdentityCannotSwitchKeys(t *testing.T) {
 	if err := b.SetAuthKey(context.Background(), privileged, "*"); err != nil {
 		t.Fatal(err)
 	}
-	svc := newSecureTestServer(t, b, "")
+	svc, mgr := newSecureTestServer(t, b, "")
 	raw, err := net.DialTimeout("tcp", svc.Addr(), time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +278,7 @@ func TestTransportIdentityCannotSwitchKeys(t *testing.T) {
 			t.Fatalf("different authentication key accepted: %v", err)
 		}
 	}
-	if svc.Sessions().ClientCount() != 0 {
+	if mgr.ClientCount() != 0 {
 		t.Fatal("wrong identity registered")
 	}
 }
@@ -290,8 +291,8 @@ func (f failingAuthStore) ListAuthKeys(context.Context) ([]store.AuthKey, error)
 
 func TestKeyLookupFailsClosed(t *testing.T) {
 	fallback := authkey.Generate()
-	b := admin.NewBindings(failingAuthStore{})
-	svc := &ConnectorService{authKey: fallback, sessionCfg: b}
+	b := access.NewBindings(failingAuthStore{})
+	svc := &ConnectorService{authKey: fallback, bindings: b}
 	key, _ := authkey.Parse(fallback)
 	if _, err := svc.lookupTransportKey(context.Background(), key.ID()); err == nil {
 		t.Fatal("storage failure fell back to configuration")

@@ -7,13 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hhy50/vnray/internal/concurrency"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/stats"
 )
-
-// Identity 返回隔离不同协议用户的运行态身份键。协议只作为命名空间参与拼接，
-// 这里按底层类型约束而非具体类型取参，避免限速器反向依赖 store 的领域类型。
-func Identity[P ~string](protocol P, key string) string { return string(protocol) + ":" + key }
 
 // window 是补额窗口：每窗口发放 rate×window 的额度，容量同样如此。
 // 窗口越细，单个请求一次能拿走的额度越小，代价是等待者唤醒更频繁。
@@ -152,7 +148,6 @@ type Registry struct {
 
 type registryEntry struct {
 	pair Pair
-	gate *concurrency.Gate
 }
 
 // NewRegistry 创建空的限速注册表。
@@ -160,58 +155,36 @@ func NewRegistry() *Registry {
 	return &Registry{}
 }
 
-func (r *Registry) entry(identity string) *registryEntry {
-	if value, ok := r.entries.Load(identity); ok {
+func (r *Registry) entry(id identity.Identity) *registryEntry {
+	if value, ok := r.entries.Load(id); ok {
 		return value.(*registryEntry)
 	}
 	next := &registryEntry{
 		pair: Pair{Up: NewBucket(0), Down: NewBucket(0), Stats: &stats.PumpStats{}},
-		gate: concurrency.NewGate(),
 	}
-	value, _ := r.entries.LoadOrStore(identity, next)
+	value, _ := r.entries.LoadOrStore(id, next)
 	return value.(*registryEntry)
 }
 
 // Pair 返回共享运行态；查表仅在建立隧道时执行，不进入逐块转发热路径。
-func (r *Registry) Pair(identity string) Pair {
-	return r.entry(identity).pair
-}
-
-// Limits 返回上下行限速，单位为字节/秒。
-func (r *Registry) Limits(identity string) (up, down int64) {
-	e := r.Pair(identity)
-	return e.Up.Rate(), e.Down.Rate()
+func (r *Registry) Pair(id identity.Identity) Pair {
+	return r.entry(id).pair
 }
 
 // Usage 返回已转发的上下行累计字节数。
-func (r *Registry) Usage(identity string) (up, down int64) {
-	e := r.Pair(identity)
+func (r *Registry) Usage(id identity.Identity) (up, down int64) {
+	e := r.Pair(id)
 	return e.Stats.UpWrite.Load(), e.Stats.DownWrite.Load()
 }
 
 // Apply 将用户配置推入已有运行态，不替换活跃隧道持有的桶。
-func (r *Registry) Apply(identity string, upBps, downBps int64) {
-	e := r.Pair(identity)
+func (r *Registry) Apply(id identity.Identity, upBps, downBps int64) {
+	e := r.Pair(id)
 	e.Up.SetRate(upBps)
 	e.Down.SetRate(downBps)
 }
 
-// Gate 返回身份对应的并发闸；不存在时创建一张不限流的闸。
-func (r *Registry) Gate(identity string) *concurrency.Gate {
-	return r.entry(identity).gate
-}
-
-// Concurrency 设置身份的并发上限；非正数表示不限。
-func (r *Registry) Concurrency(identity string, max int) {
-	r.Gate(identity).SetMax(max)
-}
-
-// Current 返回身份的当前并发占用。
-func (r *Registry) Current(identity string) int {
-	return r.Gate(identity).Usage()
-}
-
 // Forget 移除注册表中的身份，不改变既有隧道的生命周期。
-func (r *Registry) Forget(identity string) {
-	r.entries.Delete(identity)
+func (r *Registry) Forget(id identity.Identity) {
+	r.entries.Delete(id)
 }

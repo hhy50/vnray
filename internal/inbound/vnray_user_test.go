@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/hhy50/vnray/internal/access"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
@@ -44,15 +44,15 @@ func (s *userPluginStore) SetPlugin(ctx context.Context, state store.PluginState
 func TestVNRayUserSeparatePortLifecycle(t *testing.T) {
 	ctx := context.Background()
 	st := &userPluginStore{Store: testStore(t)}
-	b := admin.NewBindings(st)
-	if err := b.SetUser(context.Background(), admin.Binding{UserKey: "alice", Protocol: store.ProtocolVNV1, Name: "alice", Status: store.UserEnabled, Client: "default:edge"}); err != nil {
+	b := access.NewBindings(st)
+	if err := b.SaveUser(context.Background(), store.UserBinding{Key: "alice", Protocol: store.ProtocolVNV1, Name: "alice", Status: store.UserEnabled, Client: "default:edge"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = authkey.Generate()
 	sessions := transport.NewSessionManager()
-	svc := core.NewConnectorService(&cfg, sessions, b, nil)
+	svc := core.NewConnectorServiceWith(&cfg, sessions, b, nil)
 	meter := traffic.NewMeter(nil)
 	meter.RestoreUser(store.ProtocolVNV1, "alice")
 	svc.SetTraffic(meter)
@@ -61,7 +61,7 @@ func TestVNRayUserSeparatePortLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Drain(ctx) })
-	p := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{Events: sessions, Users: b, UserConfig: b, Clients: sessions})
+	p := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{Events: sessions, Bindings: b, Clients: sessions})
 	p.SetTraffic(meter)
 	t.Cleanup(p.Stop)
 	port := freePort(t)
@@ -194,7 +194,7 @@ func TestVNRayUserSeparatePortLifecycle(t *testing.T) {
 		t.Fatal("old listener still open")
 	}
 	p.Stop()
-	restored := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{Events: sessions, Users: b, UserConfig: b, Clients: sessions})
+	restored := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{Events: sessions, Bindings: b, Clients: sessions})
 	restored.SetTraffic(meter)
 	restored.Restore(ctx)
 	defer restored.Stop()

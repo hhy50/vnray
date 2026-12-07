@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/ratelimit"
 	"github.com/hhy50/vnray/internal/routine"
@@ -22,17 +23,17 @@ import (
 // acceptRetry 是 accept 出错后的重试间隔：监听器被临时性错误打断时不至于空转。
 const acceptRetry = time.Second
 
-type mappingStore interface {
+type mappingLister interface {
 	ListPortMappings(context.Context) ([]store.PortMapping, error)
 }
 
 // Manager 持有当前生效的监听器集合；Sync 做差量启停，Drain 全部关闭。
 type Manager struct {
 	sessions *transport.SessionManager
-	st       mappingStore
+	st       mappingLister
 	// traffic 是流量记账器；nil 时字节只计入全局隧道计数。
 	traffic *traffic.Meter
-	// limits 是限速注册表（与服务端用户限速共享，身份前缀 portmap: 隔离）；
+	// limits 是限速注册表（与服务端用户限速共享，身份按 Protocol 命名空间隔离）；
 	// nil 时不限速。
 	limits *ratelimit.Registry
 
@@ -56,12 +57,14 @@ type lnEntry struct {
 	downLimit int64
 }
 
-// Identity 是端口映射在限速注册表里的身份（与服务端用户身份按前缀隔离）。
-func Identity(id uint64) string { return "portmap:" + strconv.FormatUint(id, 10) }
+// Identity 是端口映射在限速注册表里的身份（与服务端用户身份按协议命名空间隔离）。
+func Identity(id uint64) identity.Identity {
+	return identity.Identity{Protocol: "portmap", Key: strconv.FormatUint(id, 10)}
+}
 
 // NewManager 创建端口映射管理器；sessions 为会话管理器（客户端选路唯一来源），
 // st 为映射规则持久层，traffic 与 limits 可为 nil。
-func NewManager(ctx context.Context, sessions *transport.SessionManager, st mappingStore, traffic *traffic.Meter, limits *ratelimit.Registry) *Manager {
+func NewManager(ctx context.Context, sessions *transport.SessionManager, st mappingLister, traffic *traffic.Meter, limits *ratelimit.Registry) *Manager {
 	ctx, cancel := context.WithCancel(ctx)
 	return &Manager{
 		sessions: sessions,

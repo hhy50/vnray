@@ -8,7 +8,14 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/hhy50/vnray/internal/identity"
 )
+
+// ident 构造测试身份；旧字符串键 "proto:key" 拆成两个字段。
+func ident(proto, key string) identity.Identity {
+	return identity.Identity{Protocol: proto, Key: key}
+}
 
 func BenchmarkBucketUnlimited(b *testing.B) {
 	bucket := NewBucket(0)
@@ -20,17 +27,17 @@ func BenchmarkBucketUnlimited(b *testing.B) {
 
 func BenchmarkRegistryPair(b *testing.B) {
 	r := NewRegistry()
-	r.Pair("user_auth:alice")
+	r.Pair(ident("user_auth", "alice"))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		r.Pair("user_auth:alice")
+		r.Pair(ident("user_auth", "alice"))
 	}
 }
 
 func BenchmarkRegistrySeed(b *testing.B) {
-	keys := make([]string, 1000)
+	keys := make([]identity.Identity, 1000)
 	for i := range keys {
-		keys[i] = "user_auth:" + strconv.Itoa(i)
+		keys[i] = ident("user_auth", strconv.Itoa(i))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -129,27 +136,27 @@ func TestRefillAnchorsWindowGrid(t *testing.T) {
 // TestRegistryApplyAndForget 断言注册表：懒建 Pair、Apply 即时生效、Forget 丢弃状态。
 func TestRegistryApplyAndForget(t *testing.T) {
 	r := NewRegistry()
-	if up, down := r.Limits("user_auth:alice"); up != 0 || down != 0 {
+	if up, down := limitRates(r, ident("user_auth", "alice")); up != 0 || down != 0 {
 		t.Fatalf("初始限速 = %d/%d, want 0/0", up, down)
 	}
 	const up, down = 2 << 20, 512 << 10
-	r.Apply("user_auth:alice", up, down)
-	if gotUp, gotDown := r.Limits("user_auth:alice"); gotUp != up || gotDown != down {
+	r.Apply(ident("user_auth", "alice"), up, down)
+	if gotUp, gotDown := limitRates(r, ident("user_auth", "alice")); gotUp != up || gotDown != down {
 		t.Fatalf("限速 = %d/%d, want %d/%d", gotUp, gotDown, up, down)
 	}
 	// 另一种协议的同名 key 不串桶。
-	if gotUp, _ := r.Limits("uuid:alice"); gotUp != 0 {
+	if gotUp, _ := limitRates(r, ident("uuid", "alice")); gotUp != 0 {
 		t.Fatalf("跨协议同名 key 串桶: %d", gotUp)
 	}
 	// 置零 = 不限速。
-	r.Apply("user_auth:alice", 0, 0)
-	if gotUp, gotDown := r.Limits("user_auth:alice"); gotUp != 0 || gotDown != 0 {
+	r.Apply(ident("user_auth", "alice"), 0, 0)
+	if gotUp, gotDown := limitRates(r, ident("user_auth", "alice")); gotUp != 0 || gotDown != 0 {
 		t.Fatalf("置零后限速 = %d/%d, want 0/0", gotUp, gotDown)
 	}
 	// Forget 丢掉记录（再查回到零值）。
-	r.Apply("uuid:bob", 1<<20, 1<<20)
-	r.Forget("uuid:bob")
-	if gotUp, _ := r.Limits("uuid:bob"); gotUp != 0 {
+	r.Apply(ident("uuid", "bob"), 1<<20, 1<<20)
+	r.Forget(ident("uuid", "bob"))
+	if gotUp, _ := limitRates(r, ident("uuid", "bob")); gotUp != 0 {
 		t.Fatalf("Forget 后限速 = %d, want 0", gotUp)
 	}
 }
@@ -158,10 +165,10 @@ func TestRegistryApplyAndForget(t *testing.T) {
 // 桶宿主是注册表而非任何一条连接/会话，故重连或并开多条隧道都不会各拿一份配额。
 func TestPairSharedAcrossSessions(t *testing.T) {
 	r := NewRegistry()
-	r.Apply("user_auth:alice", 1<<20, 1<<20)
+	r.Apply(ident("user_auth", "alice"), 1<<20, 1<<20)
 
 	// 模拟三条隧道（三条会话）各自取一次 Pair。
-	p1, p2, p3 := r.Pair("user_auth:alice"), r.Pair("user_auth:alice"), r.Pair("user_auth:alice")
+	p1, p2, p3 := r.Pair(ident("user_auth", "alice")), r.Pair(ident("user_auth", "alice")), r.Pair(ident("user_auth", "alice"))
 	if p1.Up != p2.Up || p2.Up != p3.Up {
 		t.Fatal("同一身份的多条隧道拿到了不同的上行桶（配额会被放大）")
 	}
@@ -175,7 +182,7 @@ func TestPairSharedAcrossSessions(t *testing.T) {
 		t.Fatalf("跨隧道统计未累计: got %d, want 3000", got)
 	}
 	// 另一协议的同名身份不得共享。
-	if other := r.Pair("uuid:alice"); other.Up == p1.Up {
+	if other := r.Pair(ident("uuid", "alice")); other.Up == p1.Up {
 		t.Fatal("跨协议同名身份共用了桶")
 	}
 }
@@ -374,11 +381,11 @@ func TestRegistryConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				r.Pair("user_auth:alice")
-				r.Apply("user_auth:alice", int64(j), int64(j))
-				r.Limits("user_auth:alice")
-				r.Usage("user_auth:alice")
-				r.Forget("user_auth:alice")
+				r.Pair(ident("user_auth", "alice"))
+				r.Apply(ident("user_auth", "alice"), int64(j), int64(j))
+				limitRates(r, ident("user_auth", "alice"))
+				r.Usage(ident("user_auth", "alice"))
+				r.Forget(ident("user_auth", "alice"))
 			}
 		}()
 	}
@@ -388,55 +395,18 @@ func TestRegistryConcurrent(t *testing.T) {
 // TestPairStatsIsolated 断言不同身份的统计互不干扰。
 func TestPairStatsIsolated(t *testing.T) {
 	r := NewRegistry()
-	pa, pb := r.Pair("user_auth:a"), r.Pair("user_auth:b")
+	pa, pb := r.Pair(ident("user_auth", "a")), r.Pair(ident("user_auth", "b"))
 	pa.Stats.UpRead.Add(100)
 	if pb.Stats.UpRead.Load() != 0 {
 		t.Fatal("不同身份的统计串了")
 	}
-	if pa2 := r.Pair("user_auth:a"); pa2.Stats.UpRead.Load() != 100 {
+	if pa2 := r.Pair(ident("user_auth", "a")); pa2.Stats.UpRead.Load() != 100 {
 		t.Fatal("同身份两次取 Pair 统计不连续")
 	}
 }
 
-// TestRegistryConcurrencyGate 覆盖用户级并发闸：配置 → 占用 → 排队 → 释放 → 移除。
-func TestRegistryConcurrencyGate(t *testing.T) {
-	r := NewRegistry()
-	identity := "vn-v1:alice"
-	// 初始不限。
-	if err := r.Gate(identity).Acquire(nil); err != nil {
-		t.Fatalf("unlimited acquire: %v", err)
-	}
-	r.Gate(identity).Release()
-	if r.Current(identity) != 0 {
-		t.Fatalf("current = %d, want 0", r.Current(identity))
-	}
-
-	r.Concurrency(identity, 1)
-	if r.Gate(identity).Max() != 1 {
-		t.Fatalf("max = %d, want 1", r.Gate(identity).Max())
-	}
-	if err := r.Gate(identity).Acquire(nil); err != nil {
-		t.Fatalf("acquire under limit: %v", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- r.Gate(identity).Acquire(nil) }()
-	time.Sleep(20 * time.Millisecond)
-	if r.Current(identity) != 1 {
-		t.Fatalf("current = %d, want 1", r.Current(identity))
-	}
-	// 释放占位，排队者通过。
-	r.Gate(identity).Release()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("queued acquire: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("queued acquire did not unblock after release")
-	}
-	// Forget 移除闸：新取回的闸回到不限。
-	r.Forget(identity)
-	if r.Gate(identity).Max() != 0 {
-		t.Fatalf("after forget max = %d, want 0", r.Gate(identity).Max())
-	}
+// limitRates 读取某身份当前的上下行限速；生产代码只用 Pair，读口留在测试里。
+func limitRates(r *Registry, id identity.Identity) (up, down int64) {
+	p := r.Pair(id)
+	return p.Up.Rate(), p.Down.Rate()
 }

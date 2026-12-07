@@ -2,7 +2,7 @@ package inbound
 
 // v2ray 插件：VMess 与 VLESS 两个入站共用一个插件实例，各占一个监听端口。
 // uuid 路由与其限速配置存于 vn_user_bindings 表（protocol = vmess / vless），经注入的
-// UserStore 读写；插件自身的启停状态与端口留在 vn_plugin 表。
+// access.Bindings 读取；插件自身的启停状态与端口留在 vn_plugin 表。
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/dispatch"
 	"github.com/hhy50/vnray/internal/identity"
@@ -44,14 +45,8 @@ var uuidSlots = []struct {
 	proto   store.Protocol
 	defPort int
 }{
-	{store.ProtocolVMess, defaultVMessPort},
+	{store.ProtocolVMESS, defaultVMessPort},
 	{store.ProtocolVLESS, defaultVLESSPort},
-}
-
-// UserStore 提供只读的用户路由与配置查询。
-type UserStore interface {
-	LookupUser(ctx context.Context, p store.Protocol, key string) (store.UserBinding, bool)
-	ListUsers(ctx context.Context) ([]store.UserBinding, error)
 }
 
 // UUIDRoute 是一条 uuid → 客户端 的路由。
@@ -65,7 +60,7 @@ type UUIDRoute struct {
 type V2RayPlugin struct {
 	runtime  plugin.Runtime
 	store    store.Store
-	users    UserStore
+	bindings *access.Bindings
 	rules    RuleEvaluator
 	exits    transport.ExitResolver
 	limits   *ratelimit.Registry
@@ -97,8 +92,8 @@ func (p *V2RayPlugin) BindDrainGate(g *plugin.DrainGate) { p.runtime.BindDrainGa
 func (p *V2RayPlugin) SetVLESSTLSStore(s plugin.VLESSTLSStore) { p.tlsStore = s }
 
 // NewV2RayPlugin 创建由装配层注入依赖的 VMess/VLESS 插件。
-func NewV2RayPlugin(st store.Store, users UserStore, exits transport.ExitResolver, limits *ratelimit.Registry) *V2RayPlugin {
-	p := &V2RayPlugin{store: st, users: users, exits: exits, limits: limits, runtime: plugin.NewRuntime(),
+func NewV2RayPlugin(st store.Store, bindings *access.Bindings, exits transport.ExitResolver, limits *ratelimit.Registry) *V2RayPlugin {
+	p := &V2RayPlugin{store: st, bindings: bindings, exits: exits, limits: limits, runtime: plugin.NewRuntime(),
 		routes: make(map[store.Protocol]*sync.Map, len(uuidSlots))}
 	for _, slot := range uuidSlots {
 		p.inbounds = append(p.inbounds, p.newInbound(slot.proto))
@@ -111,20 +106,20 @@ func NewV2RayPlugin(st store.Store, users UserStore, exits transport.ExitResolve
 func (p *V2RayPlugin) newInbound(proto store.Protocol) *uuidInbound {
 	in := &uuidInbound{proto: proto}
 	switch proto {
-	case store.ProtocolVMess:
+	case store.ProtocolVMESS:
 		v := vmess.NewValidator()
 		in.validator = v
 		in.newServer = func(ctx context.Context) plugin.Server {
-			return vmess.NewServer(v, func(id identity.Identity, target vmess.Target, network string, conn *vmess.Conn) {
-				p.serveConn(ctx, proto, id, target.Host, target.Port, network, conn)
+			return vmess.NewServer(v, func(uid identity.Identity, client string, target vmess.Target, network string, conn *vmess.Conn) {
+				p.serveConn(ctx, proto, uid, client, target.Host, target.Port, network, conn)
 			})
 		}
 	case store.ProtocolVLESS:
 		v := vless.NewValidator()
 		in.validator = v
 		in.newServer = func(ctx context.Context) plugin.Server {
-			return vless.NewServer(v, func(id identity.Identity, target vless.Target, network string, conn net.Conn) {
-				p.serveConn(ctx, proto, id, target.Host, target.Port, network, conn)
+			return vless.NewServer(v, func(uid identity.Identity, client string, target vless.Target, network string, conn net.Conn) {
+				p.serveConn(ctx, proto, uid, client, target.Host, target.Port, network, conn)
 			})
 		}
 	}
@@ -246,10 +241,10 @@ func (p *V2RayPlugin) restore(ctx context.Context) error {
 // 只取启用中的用户，因此停用的 uuid 不会在重启后被重新装回；同一趟写入内存路由投影，
 // 之后 plugin.Status 与同步都只读内存，不再回表。
 func (p *V2RayPlugin) seedValidators(ctx context.Context) error {
-	if p.users == nil {
+	if p.bindings == nil {
 		return nil
 	}
-	all, err := p.users.ListUsers(ctx)
+	all, err := p.bindings.ListUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("v2ray: list users: %w", err)
 	}
@@ -316,7 +311,7 @@ func (p *V2RayPlugin) SetPorts(ctx context.Context, ports map[store.Protocol]int
 		}
 		next[proto] = port
 	}
-	if next[store.ProtocolVMess] == next[store.ProtocolVLESS] {
+	if next[store.ProtocolVMESS] == next[store.ProtocolVLESS] {
 		return fmt.Errorf("plugin: inbound ports must differ")
 	}
 	if !p.running() {
@@ -356,7 +351,7 @@ func (p *V2RayPlugin) SetTLS(ctx context.Context, enabled bool, serverName strin
 }
 
 func (p *V2RayPlugin) apply(ctx context.Context, ports map[store.Protocol]int, next vlessTLS, persist bool) error {
-	if ports[store.ProtocolVMess] == ports[store.ProtocolVLESS] {
+	if ports[store.ProtocolVMESS] == ports[store.ProtocolVLESS] {
 		return fmt.Errorf("plugin: inbound ports must differ")
 	}
 	prepared := make(map[*uuidInbound]*tlsListener)
@@ -537,59 +532,26 @@ func (p *V2RayPlugin) uuidRoutes() []UUIDRoute {
 	return out
 }
 
-// UUIDRoutes 返回按 (协议, uuid) 排序的路由列表（诊断与测试的观察口，读内存投影）。
-func (p *V2RayPlugin) UUIDRoutes() []UUIDRoute {
-	return p.uuidRoutes()
-}
-
-// AccountLimits 返回 uuid 当前的上下行限速（字节/秒；0 = 不限速）。
-func (p *V2RayPlugin) AccountLimits(proto store.Protocol, account string) (up, down int64) {
-	in := p.inbound(proto)
-	if in == nil || p.users == nil {
-		return 0, 0
-	}
-	u, ok := p.users.LookupUser(p.runtime.Context(), proto, account)
-	if !ok {
-		return 0, 0
-	}
-	return u.Config.UpLimit, u.Config.DownLimit
-}
-
 // deps 汇总数据面装配件；proto 决定限速与流量统计的身份命名空间。
-func (p *V2RayPlugin) deps(ctx context.Context, proto store.Protocol) relayDeps {
-	return relayDeps{ctx: ctx, users: p.users, rules: p.rules, exits: p.exits, limits: p.limits, traffic: p.traffic, proto: proto}
+func (p *V2RayPlugin) deps(ctx context.Context, proto store.Protocol, u store.UserBinding) relayDeps {
+	return relayDeps{ctx: ctx, account: u, rules: p.rules, exits: p.exits, limits: p.limits, traffic: p.traffic, proto: proto}
 }
 
 // serveConn 是两条入站共用的数据面入口：目标为 mux 标记域名 v1.mux.cool 的主连接
 // 交给 mux 服务端，复用到多条隧道；普通请求开一条隧道直接搬运。network 是隧道数据
 // 类型（tcp/udp）。两条路径的数据面装配见 tunnel.go。
-func (p *V2RayPlugin) serveConn(ctx context.Context, proto store.Protocol, id identity.Identity, host string, port int, network string, conn net.Conn) {
-	stats := p.traffic.UserStats(proto, id.Key)
+func (p *V2RayPlugin) serveConn(ctx context.Context, proto store.Protocol, uid identity.Identity, client, host string, port int, network string, conn net.Conn) {
+	// 认证与数据面之间用户可能被删：解析一次供整条连接复用。
+	u := resolveAccount(p.bindings, ctx, proto, uid.Key, client)
+	stats := p.traffic.UserStats(proto, uid.Key)
 	defer stats.OpenTCP().CloseTCP()
-	deps := p.deps(ctx, proto)
+	deps := p.deps(ctx, proto, u)
 	deps.stats = stats
-	log := p.userLog(proto, id.Key)
+	log := userLog(u, "")
 	if host == vmess.MuxCoolHost {
-		serveMuxConn(deps, log, id, conn)
+		serveMuxConn(deps, log, uid, client, p.bindings, conn)
 		return
 	}
-	relaySingle(deps, log, id,
+	relaySingle(deps, log, uid, client,
 		dispatch.Destination{Host: host, Port: port, Network: network}, network, conn)
-}
-
-// userLog 返回该 uuid 的会话日志器：级别取用户配置里的 log_level（默认 info），
-// 并带上 uuid 与管理台显示名——隧道日志因此不再逐处重复传 user。
-func (p *V2RayPlugin) userLog(proto store.Protocol, user string) *logging.Scoped {
-	level, name := "", ""
-	if p.users != nil {
-		if u, ok := p.users.LookupUser(p.runtime.Context(), proto, user); ok {
-			level = u.Config.LogLevel
-			name = u.Name
-		}
-	}
-	attrs := []any{"user", user}
-	if name != "" {
-		attrs = append(attrs, "name", name)
-	}
-	return logging.NewScoped(level, attrs...)
 }

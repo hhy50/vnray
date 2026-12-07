@@ -20,7 +20,7 @@ func TestClientConfigUpdatesPreserveConcurrentFieldsAndReports(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	b := NewBindings(st)
-	if err := b.SetClient(ctx, ClientBinding{ClientKey: "edge", Config: "reported-v1", ServerConfig: "{\"count\":0,\"log_level\":\"debug\"}"}); err != nil {
+	if err := b.SetClient(ctx, store.ClientBinding{Key: "edge", Config: "reported-v1", ServerConfig: "{\"count\":0,\"log_level\":\"debug\"}"}); err != nil {
 		t.Fatal(err)
 	}
 	start := make(chan struct{})

@@ -19,6 +19,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"net"
@@ -30,7 +32,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
@@ -103,7 +104,7 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 		},
 	}
 	sessions := transport.NewSessionManager()
-	svc := core.NewConnectorService(cfg, sessions, nil, nil)
+	svc := core.NewConnectorServiceWith(cfg, sessions, nil, nil)
 	if err := svc.Start(context.Background()); err != nil {
 		t.Fatalf("start data plane: %v", err)
 	}
@@ -121,7 +122,7 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 	go func() { _ = agent.Serve() }()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for svc.Sessions().ClientCount() == 0 {
+	for sessions.ClientCount() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("client session never registered")
 		}
@@ -129,15 +130,16 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 	}
 
 	st := testStore(t)
-	bindings := admin.NewBindings(st)
+	bindings := access.NewBindings(st)
 	limits := ratelimit.NewRegistry()
-	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, svc.Sessions(), limits))
+	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, limits))
 	// 与生产装配一致：用户表变更同时推给限速注册表（按 uuid 身份建桶）与 v2ray 验证器（路由）。
-	bindings.Watch(func(c admin.UserChange) {
+	bindings.Watch(func(c access.UserChange) {
+		id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
 		if c.Deleted {
-			limits.Forget(ratelimit.Identity(c.Protocol, c.Key))
+			limits.Forget(id)
 		} else {
-			limits.Apply(ratelimit.Identity(c.Protocol, c.Key), c.Config.UpLimit, c.Config.DownLimit)
+			limits.Apply(id, c.Config.UpLimit, c.Config.DownLimit)
 		}
 		if p, e := plugins.Get("v2ray"); e == nil {
 			if syncer, ok := p.(plugin.UserSyncer); ok {
@@ -162,9 +164,9 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 
 	// setLimit 更新该 uuid 用户的限速配置（同时推限速桶与路由）；Client 固定为 test:edge。
 	setLimit := func(upBps, downBps int64) {
-		if err := bindings.PutUser(context.Background(), store.UserBinding{
+		if err := bindings.SaveUser(context.Background(), store.UserBinding{
 			Key:      rateLimitUUID,
-			Protocol: store.ProtocolVMess,
+			Protocol: store.ProtocolVMESS,
 			Name:     "e2e-ratelimit",
 			Status:   store.UserEnabled,
 			Client:   "test:edge",
@@ -192,8 +194,8 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 		t.Run(sc.name, func(t *testing.T) {
 			setLimit(sc.upBps, sc.downBps)
 			// 校验限速确实被推入注册表（身份按 uuid 命名空间）。
-			identity := ratelimit.Identity(store.ProtocolVMess, rateLimitUUID)
-			if up, down := limits.Limits(identity); up != sc.upBps || down != sc.downBps {
+			id := identity.Identity{Protocol: string(store.ProtocolVMESS), Key: rateLimitUUID}
+			if up, down := limitRates(limits, id); up != sc.upBps || down != sc.downBps {
 				t.Fatalf("limits not applied: got (%d,%d) want (%d,%d)", up, down, sc.upBps, sc.downBps)
 			}
 
@@ -277,4 +279,10 @@ func testV2RayRateLimitDownload(t *testing.T, finishRequest bool) {
 				float64(received)/(1<<10)/elapsed.Seconds(), sc.downBps/1024)
 		})
 	}
+}
+
+// limitRates 读取某身份当前的上下行限速；生产代码只用 Pair，读口留在测试里。
+func limitRates(r *ratelimit.Registry, id identity.Identity) (up, down int64) {
+	p := r.Pair(id)
+	return p.Up.Rate(), p.Down.Rate()
 }

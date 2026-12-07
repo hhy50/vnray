@@ -65,15 +65,15 @@ func (s *AdminService) clientOptions(r *http.Request) []apiClientOption {
 	}
 	if s.opts.Bindings != nil {
 		for _, cb := range s.opts.Bindings.ClientSnapshot(r.Context()) {
-			if seen[cb.ClientKey] {
+			if seen[cb.Key] {
 				continue
 			}
-			seen[cb.ClientKey] = true
-			label := msg(r, msgClientLabelRegistered, cb.ClientKey)
-			if cb.ClientType == store.ClientTypeLocal {
-				label = msg(r, msgClientLabelLocal, cb.ClientKey)
+			seen[cb.Key] = true
+			label := msg(r, msgClientLabelRegistered, cb.Key)
+			if cb.Type == store.ClientTypeLocal {
+				label = msg(r, msgClientLabelLocal, cb.Key)
 			}
-			out = append(out, apiClientOption{Name: cb.ClientKey, Label: label})
+			out = append(out, apiClientOption{Name: cb.Key, Label: label})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

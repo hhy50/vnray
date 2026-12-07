@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
@@ -22,13 +23,6 @@ func (b *Bindings) SetGlobalClientConfig(settings config.GlobalClientSettings) {
 	b.globalClient.Store(global)
 }
 
-// PushConfig 返回分层快照，保持独立配置与全局配置各自的规则和顺序。
-func (b *Bindings) PushConfig(parent context.Context, clientKey string) protocol.PushConfig {
-	ctx, cancel := queryCtx(parent)
-	defer cancel()
-	return b.pushConfigFor(b.clientPushConfig(ctx, clientKey))
-}
-
 // pushConfigFor 在已取得的本客户端配置之上叠加全局继承值。
 func (b *Bindings) pushConfigFor(local protocol.ClientConfig) protocol.PushConfig {
 	push := protocol.PushConfig{ClientConfig: local}
@@ -43,16 +37,19 @@ func (b *Bindings) pushConfigFor(local protocol.ClientConfig) protocol.PushConfi
 }
 
 // ClientRuntime 一次点查取回握手与配置下发要用的全部客户端参数。这三项同源同表，
-// 分开取就是每项各查一次库，而握手处在连接建立路径上。
-func (b *Bindings) ClientRuntime(parent context.Context, clientKey string) transport.ClientRuntime {
+// 分开取就是每项各查一次库，而握手处在连接建立路径上；运维配置走缓存。
+func (b *Bindings) ClientRuntime(parent context.Context, clientKey string) store.ClientRuntime {
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
+	settings, found, err := b.clientSettings(ctx, clientKey)
+	if err != nil {
+		logging.Warn("access: get client runtime", "client", clientKey, "err", err)
+	}
 	var local protocol.ClientConfig
-	var rt transport.ClientRuntime
-	if c, ok := b.lookupClient(ctx, clientKey); ok {
-		cc := store.ParseClientConfig(c.ServerConfig)
-		local = protocol.ClientConfig{CustomHosts: cc.CustomHosts, IPMaps: cc.IPMaps}
-		rt.LogLevel, rt.Concurrency = cc.LogLevel, cc.Concurrency
+	var rt store.ClientRuntime
+	if found {
+		local = protocol.ClientConfig{CustomHosts: settings.CustomHosts, IPMaps: settings.IPMaps}
+		rt.LogLevel, rt.Concurrency = settings.LogLevel, settings.Concurrency
 	}
 	rt.Push = b.pushConfigFor(local)
 	return rt
@@ -71,14 +68,13 @@ func (b *Bindings) PushClientConfigContext(ctx context.Context, client *transpor
 	defer cancel()
 	var readErr error
 	err := client.SendPushConfigContext(ctx, func() protocol.PushConfig {
-		row, _, err := b.store.GetClient(ctx, client.Info().ClientKey())
+		settings, _, err := b.clientSettings(ctx, client.Info().ClientKey())
 		if err != nil {
 			readErr = err
 			// 读取失败不能发布默认配置或清除已有并发上限。
 			cancel()
 			return protocol.PushConfig{}
 		}
-		settings := store.ParseClientConfig(row.ServerConfig)
 		client.SetClientConcurrency(settings.Concurrency)
 		return b.pushConfigFor(protocol.ClientConfig{CustomHosts: settings.CustomHosts, IPMaps: settings.IPMaps})
 	})

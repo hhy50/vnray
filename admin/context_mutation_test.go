@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"github.com/hhy50/vnray/internal/access"
 	"net"
 	"net/http"
 	"reflect"
@@ -24,7 +25,7 @@ type observedMutationBindings struct {
 	cancelCommit  context.CancelFunc
 }
 
-func (b *observedMutationBindings) UpdateUser(ctx context.Context, p store.Protocol, key string, mutate func(*Binding) error) (Binding, error) {
+func (b *observedMutationBindings) UpdateUser(ctx context.Context, p store.Protocol, key string, mutate func(*store.UserBinding) error) (store.UserBinding, error) {
 	b.userContext = ctx
 	return b.UserBindings.UpdateUser(ctx, p, key, mutate)
 }
@@ -55,12 +56,12 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 				st := s.opts.Store.(store.Store)
 				original := store.UserBinding{
 					Protocol: store.ProtocolSS, Key: "alice", Name: "Alice", Status: store.UserEnabled, Client: "edge",
-					Config: store.UserConfig{SSMethod: "aes-256-gcm", UpLimit: 1024, DownLimit: 2048, Concurrency: 3, LogLevel: "warn"},
+					Config: store.UserConfig{SSMethod: "aes-256-gcm", UpLimit: 1024, DownLimit: 2048, LogLevel: "warn"},
 				}
 				if err := st.SetUser(context.Background(), original); err != nil {
 					t.Fatal(err)
 				}
-				b := &observedMutationBindings{UserBindings: NewBindings(st)}
+				b := &observedMutationBindings{UserBindings: access.NewBindings(st)}
 				s.opts.Bindings = b
 				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mutationContextKey{}, name))
 				defer cancel()
@@ -69,7 +70,7 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 				}
 				var body any
 				if endpoint == "limits" {
-					body = apiUserLimitsIn{UpKB: 7, DownKB: 11, Concurrency: 5, LogLevel: "debug"}
+					body = apiUserLimitsIn{UpKB: 7, DownKB: 11, LogLevel: "debug"}
 				}
 				w, r := apiContext(http.MethodPost, "/?protocol=ss&key=alice&enabled=false", body, nil)
 				r = r.WithContext(ctx)
@@ -99,7 +100,6 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 				if !canceled && endpoint == "limits" {
 					want.Config.UpLimit = 7 * 1024
 					want.Config.DownLimit = 11 * 1024
-					want.Config.Concurrency = 5
 					want.Config.LogLevel = "debug"
 				}
 				if got.Name != want.Name || got.Client != want.Client || got.Status != want.Status || !reflect.DeepEqual(got.Config, want.Config) {
@@ -113,8 +113,8 @@ func TestAdminUserMutationsUseRequestContext(t *testing.T) {
 func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 	s := newTestAdminService(t)
 	st := s.opts.Store.(store.Store)
-	bindings := NewBindings(st)
-	if err := bindings.SetClient(context.Background(), ClientBinding{ClientKey: "edge", ServerConfig: `{"log_level":"warn"}`}); err != nil {
+	bindings := access.NewBindings(st)
+	if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"warn"}`}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mutationContextKey{}, "hosts"))
@@ -218,8 +218,8 @@ func (b *delayedPushBindings) PushClientConfig(ctx context.Context, client *tran
 
 func TestClientHostsDelayedResponseCannotRestoreStaleConcurrency(t *testing.T) {
 	s := newTestAdminService(t)
-	bindings := NewBindings(s.opts.Store.(store.Store))
-	if err := bindings.SetClient(context.Background(), ClientBinding{ClientKey: "edge"}); err != nil {
+	bindings := access.NewBindings(s.opts.Store.(store.Store))
+	if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: "edge"}); err != nil {
 		t.Fatal(err)
 	}
 	b := &delayedPushBindings{UserBindings: bindings, firstPushed: make(chan struct{}), release: make(chan struct{})}

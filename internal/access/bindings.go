@@ -10,34 +10,12 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/authkey"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
 )
-
-// Binding 是一条用户记录的管理面视图：身份 = (Protocol, UserKey)。
-type Binding struct {
-	UserKey   string
-	Protocol  store.Protocol
-	Name      string
-	Status    store.UserStatus
-	Client    string
-	Config    store.UserConfig
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-// ClientBinding 是一条客户端注册记录的管理面视图。
-// Config 是客户端上报的配置快照，ServerConfig 是服务端下发的运维配置。
-type ClientBinding struct {
-	ClientKey    string
-	ClientType   store.ClientType
-	Config       string
-	ServerConfig string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-}
 
 // dbTimeout 是单次读库/写库的最长等待；热路径上的查询不能卡住握手太久。
 const dbTimeout = 5 * time.Second
@@ -48,20 +26,8 @@ const userCacheTTL = 2 * time.Minute
 
 const userCacheCapacity = 4096
 
-// UserChange 描述一条用户记录的一次变更；Deleted 为 true 时其余字段无意义。
-type UserChange struct {
-	Protocol store.Protocol
-	Key      string
-	Name     string
-	Status   store.UserStatus
-	Client   string
-	Config   store.UserConfig
-	Deleted  bool
-}
-
-// UserObserver 在用户记录落库成功后收到通知，用于把配置推给运行时消费者（如限速注册表）。
-// 回调在写路径上同步执行，实现必须快速返回、不得反向调用 Bindings。
-type UserObserver func(UserChange)
+// UserChange 是用户变更事件的既有名字；载荷定义在 eventbus.UserEvent。
+type UserChange = eventbus.UserEvent
 
 // userCacheEntry 是凭据点查缓存的一行；found 为 false 缓存"未注册"的负结果，
 // 避免陌生 key 反复打库。
@@ -74,14 +40,15 @@ type userCacheEntry struct {
 
 // Bindings 是管理面与数据面共用的访问服务：列表与写直达持久层，写成功后
 // 同步通知观察者；用户凭据走短 TTL 缓存，客户端密钥走写穿内存索引。它实现
-// transport.UserRegistry 与 core.SessionConfig。
+// transport.UserRegistry。
 type Bindings struct {
 	globalClient atomic.Pointer[protocol.ClientConfig]
 	store        store.Store
 	authKeys     authKeyIndex
 
-	// 观察者表只在装配期写入、此后只读，无需加锁。
-	observers []UserObserver
+	// 两类事件总线只在装配期订阅、运行期发布；写路径同步分发。
+	users   eventbus.Bus[eventbus.UserEvent]
+	clients eventbus.Bus[eventbus.ClientEvent]
 
 	userCacheMu   sync.Mutex
 	userWriteMu   sync.Mutex
@@ -89,37 +56,27 @@ type Bindings struct {
 	userCache     map[string]*list.Element
 	userLRU       list.List
 	clientWriteMu sync.Mutex
+
+	clientCacheMu sync.Mutex
+	clientVersion uint64
+	clientCache   map[string]*list.Element
+	clientLRU     list.List
 }
 
-// Watch 注册一个用户变更观察者；须在服务启动前调用。
-func (b *Bindings) Watch(fn UserObserver) { b.observers = append(b.observers, fn) }
+// Watch 注册用户变更监听；须在服务启动前调用。
+func (b *Bindings) Watch(fn func(UserChange)) { b.users.Subscribe(fn) }
 
-// notify 把一条用户变更推给全部观察者。
-func (b *Bindings) notify(c UserChange) {
-	for _, fn := range b.observers {
-		fn(c)
-	}
-}
+// WatchClient 注册客户端注册记录变更监听；须在服务启动前调用。
+func (b *Bindings) WatchClient(fn func(eventbus.ClientEvent)) { b.clients.Subscribe(fn) }
 
 // NewBindings 打开绑定表门面；存储打不开由调用方在装配期处理，这里不做预加载。
 func NewBindings(st store.Store) *Bindings {
-	return &Bindings{store: st, userCache: make(map[string]*list.Element)}
+	return &Bindings{store: st, userCache: make(map[string]*list.Element), clientCache: make(map[string]*list.Element)}
 }
 
 // queryCtx 返回带超时的操作上下文。
 func queryCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, dbTimeout)
-}
-
-// UserFor 实现 transport.UserRegistry：把自有协议用户出示的 user_key 解析成接入信息。
-// 未注册或读库失败返回 ok=false（拒绝握手）；已停用的用户返回 ok=true 且 Active=false，
-// 让调用方能区分"停用"与"没登记"。
-func (b *Bindings) UserFor(ctx context.Context, key string) (transport.UserAccess, bool) {
-	u, ok := b.LookupUser(ctx, store.ProtocolVNV1, key)
-	if !ok {
-		return transport.UserAccess{}, false
-	}
-	return transport.UserAccess{Client: u.Client, Name: u.Name, Active: u.Status == store.UserEnabled}, true
 }
 
 // cacheKey 把 (Protocol, Key) 拼成缓存索引键；NUL 分隔避免拼接歧义。
@@ -202,24 +159,6 @@ func (b *Bindings) LookupUser(parent context.Context, p store.Protocol, key stri
 	}
 }
 
-// Lookup 返回一条用户记录的管理面视图。
-func (b *Bindings) Lookup(ctx context.Context, p store.Protocol, key string) (Binding, bool) {
-	u, ok := b.LookupUser(ctx, p, key)
-	if !ok {
-		return Binding{}, false
-	}
-	return b.viewOf(u), true
-}
-
-// PutUser 按 store 的中性记录写入一条用户绑定（为插件等外部消费者提供的窄入口）。
-// 它是 SetUser 的搬运版：只做字段映射，语义完全一致（落库 + 通知观察者）。
-func (b *Bindings) PutUser(ctx context.Context, u store.UserBinding) error {
-	return b.SetUser(ctx, Binding{
-		UserKey: u.Key, Protocol: u.Protocol, Name: u.Name, Status: u.Status,
-		Client: u.Client, Config: u.Config,
-	})
-}
-
 // ListUsers 返回全部用户的 store 中性记录（插件等外部消费者用）。
 func (b *Bindings) ListUsers(parent context.Context) ([]store.UserBinding, error) {
 	ctx, cancel := queryCtx(parent)
@@ -227,8 +166,8 @@ func (b *Bindings) ListUsers(parent context.Context) ([]store.UserBinding, error
 	return b.store.ListUsers(ctx)
 }
 
-// SetUser 新增或覆盖一条用户记录：先落库，成功后通知观察者。
-func (b *Bindings) SetUser(parent context.Context, u Binding) error {
+// SaveUser 新增或覆盖一条用户记录：先落库，成功后通知观察者。
+func (b *Bindings) SaveUser(parent context.Context, u store.UserBinding) error {
 	b.userWriteMu.Lock()
 	defer b.userWriteMu.Unlock()
 	ctx, cancel := queryCtx(parent)
@@ -238,29 +177,29 @@ func (b *Bindings) SetUser(parent context.Context, u Binding) error {
 
 // UpdateUser 在同一把写锁内读取、修改并写回一条用户记录：管理台按字段提交（改限速、
 // 换规则、改密码）时不会互相覆盖。记录不存在时以 (protocol, key) 起手，即新增语义。
-func (b *Bindings) UpdateUser(parent context.Context, p store.Protocol, key string, mutate func(*Binding) error) (Binding, error) {
+func (b *Bindings) UpdateUser(parent context.Context, p store.Protocol, key string, mutate func(*store.UserBinding) error) (store.UserBinding, error) {
 	b.userWriteMu.Lock()
 	defer b.userWriteMu.Unlock()
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
-	cur := Binding{UserKey: key, Protocol: p}
+	cur := store.UserBinding{Key: key, Protocol: p}
 	if row, ok, err := b.store.GetUser(ctx, p, key); err != nil {
-		return Binding{}, err
+		return store.UserBinding{}, err
 	} else if ok {
-		cur = b.viewOf(row)
+		cur = row
 	}
 	if err := mutate(&cur); err != nil {
-		return Binding{}, err
+		return store.UserBinding{}, err
 	}
 	if err := b.writeUserLocked(ctx, cur); err != nil {
-		return Binding{}, err
+		return store.UserBinding{}, err
 	}
 	return cur, nil
 }
 
 // writeUserLocked 校验并写入一条绑定，成功后通知观察者；调用方必须持 userWriteMu。
-func (b *Bindings) writeUserLocked(ctx context.Context, u Binding) error {
-	if u.UserKey == "" || u.Client == "" {
+func (b *Bindings) writeUserLocked(ctx context.Context, u store.UserBinding) error {
+	if u.Key == "" || u.Client == "" {
 		return fmt.Errorf("access: binding requires user_key and client")
 	}
 	if u.Protocol == "" {
@@ -272,14 +211,12 @@ func (b *Bindings) writeUserLocked(ctx context.Context, u Binding) error {
 	if !u.Status.Valid() {
 		return fmt.Errorf("access: binding status must be 0 or 1, got %d", int(u.Status))
 	}
-	item := store.UserBinding{Key: u.UserKey, Protocol: u.Protocol, Name: u.Name,
-		Status: u.Status, Client: u.Client, Config: u.Config}
-	err := b.store.SetUser(ctx, item)
-	b.invalidateUser(u.Protocol, u.UserKey)
+	err := b.store.SetUser(ctx, u)
+	b.invalidateUser(u.Protocol, u.Key)
 	if err != nil {
 		return err
 	}
-	b.notify(UserChange{Protocol: u.Protocol, Key: u.UserKey, Name: u.Name,
+	b.users.Publish(UserChange{Protocol: u.Protocol, Key: u.Key, Name: u.Name,
 		Status: u.Status, Client: u.Client, Config: u.Config})
 	return nil
 }
@@ -296,7 +233,7 @@ func (b *Bindings) DeleteUser(parent context.Context, p store.Protocol, key stri
 		return false, err
 	}
 	if deleted {
-		b.notify(UserChange{Protocol: p, Key: key, Deleted: true})
+		b.users.Publish(UserChange{Protocol: p, Key: key, Deleted: true})
 		// 已提交的删除须完成清理，即使请求随后断开。
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
 		defer cleanupCancel()
@@ -308,90 +245,55 @@ func (b *Bindings) DeleteUser(parent context.Context, p store.Protocol, key stri
 }
 
 // Snapshot 返回按 (protocol, user_key) 升序排列的全部用户；读库失败只告警并返回空表。
-func (b *Bindings) Snapshot(parent context.Context) []Binding {
-	ctx, cancel := queryCtx(parent)
-	defer cancel()
-	rows, err := b.store.ListUsers(ctx)
+func (b *Bindings) Snapshot(parent context.Context) []store.UserBinding {
+	rows, err := b.ListUsers(parent)
 	if err != nil {
 		logging.Warnf("access: list users: %v", err)
 		return nil
 	}
-	out := make([]Binding, 0, len(rows))
-	for _, u := range rows {
-		out = append(out, b.viewOf(u))
-	}
-	return out
-}
-
-// viewOf 把 store 中性记录翻成管理面视图。
-func (b *Bindings) viewOf(u store.UserBinding) Binding {
-	return Binding{UserKey: u.Key, Protocol: u.Protocol, Name: u.Name, Status: u.Status,
-		Client: u.Client, Config: u.Config, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+	return rows
 }
 
 // SetClient 新增或全量覆盖客户端注册记录；单列变更使用对应的 Save 方法。
-func (b *Bindings) SetClient(parent context.Context, c ClientBinding) error {
-	if c.ClientKey == "" {
+func (b *Bindings) SetClient(parent context.Context, c store.ClientBinding) error {
+	if c.Key == "" {
 		return fmt.Errorf("access: client binding requires client_key")
 	}
-	if c.ClientType == "" {
-		c.ClientType = store.ClientTypeProxy
+	if c.Type == "" {
+		c.Type = store.ClientTypeProxy
 	}
-	if c.ClientKey == transport.LocalClientName && c.ClientType != store.ClientTypeLocal {
+	if c.Key == transport.LocalClientName && c.Type != store.ClientTypeLocal {
 		return fmt.Errorf("access: %q is reserved for the server proxy", transport.LocalClientName)
 	}
 	b.clientWriteMu.Lock()
 	defer b.clientWriteMu.Unlock()
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
-	item := store.ClientBinding{Key: c.ClientKey, Type: c.ClientType, Config: c.Config,
-		ServerConfig: c.ServerConfig}
-	return b.store.SetClient(ctx, item)
+	b.invalidateClient(c.Key)
+	if err := b.store.SetClient(ctx, c); err != nil {
+		return err
+	}
+	b.clients.Publish(eventbus.ClientEvent{Key: c.Key})
+	return nil
 }
 
-// LookupClient 返回一条客户端注册记录的管理面视图；不存在或读库失败时 ok 为 false。
-func (b *Bindings) LookupClient(parent context.Context, clientKey string) (ClientBinding, bool) {
+// LookupClient 返回一条客户端注册记录；不存在或读库失败时 ok 为 false。
+func (b *Bindings) LookupClient(parent context.Context, clientKey string) (store.ClientBinding, bool) {
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
 	return b.lookupClient(ctx, clientKey)
 }
 
-func (b *Bindings) lookupClient(ctx context.Context, clientKey string) (ClientBinding, bool) {
+func (b *Bindings) lookupClient(ctx context.Context, clientKey string) (store.ClientBinding, bool) {
 	c, ok, err := b.store.GetClient(ctx, clientKey)
 	if err != nil {
 		logging.Warnf("access: get client %s: %v", clientKey, err)
-		return ClientBinding{}, false
+		return store.ClientBinding{}, false
 	}
 	if !ok {
-		return ClientBinding{}, false
+		return store.ClientBinding{}, false
 	}
-	return ClientBinding{ClientKey: c.Key, ClientType: c.Type, Config: c.Config,
-		ServerConfig: c.ServerConfig, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}, true
-}
-
-// UserConfig 返回用户的运维配置（限速、日志级别等）；未注册或读库失败返回 false。
-func (b *Bindings) UserConfig(ctx context.Context, p store.Protocol, key string) (store.UserConfig, bool) {
-	u, ok := b.LookupUser(ctx, p, key)
-	if !ok {
-		return store.UserConfig{}, false
-	}
-	return u.Config, true
-}
-
-// ClientPushConfig 返回该客户端单独保存的配置，不包含全局继承值。
-func (b *Bindings) ClientPushConfig(parent context.Context, clientKey string) protocol.ClientConfig {
-	ctx, cancel := queryCtx(parent)
-	defer cancel()
-	return b.clientPushConfig(ctx, clientKey)
-}
-
-func (b *Bindings) clientPushConfig(ctx context.Context, clientKey string) protocol.ClientConfig {
-	c, ok := b.lookupClient(ctx, clientKey)
-	if !ok {
-		return protocol.ClientConfig{}
-	}
-	cc := store.ParseClientConfig(c.ServerConfig)
-	return protocol.ClientConfig{CustomHosts: cc.CustomHosts, IPMaps: cc.IPMaps}
+	return c, true
 }
 
 // SaveClientReportedConfig 把客户端上报的配置快照写进 config 列：记录不存在时按
@@ -420,7 +322,13 @@ func (b *Bindings) SaveClientServerConfig(parent context.Context, clientKey, set
 			return fmt.Errorf("access: %q is reserved for the server proxy", clientKey)
 		}
 	}
-	return b.store.SetClientServerConfig(ctx, clientKey, settings)
+	err := b.store.SetClientServerConfig(ctx, clientKey, settings)
+	b.invalidateClient(clientKey)
+	if err != nil {
+		return err
+	}
+	b.clients.Publish(eventbus.ClientEvent{Key: clientKey})
+	return nil
 }
 
 // UpdateClientServerConfig 在同一写锁内读取、修改并保存运维配置，保留客户端上报列。
@@ -440,7 +348,13 @@ func (b *Bindings) UpdateClientServerConfig(parent context.Context, clientKey st
 	if err != nil {
 		return err
 	}
-	return b.store.SetClientServerConfig(ctx, clientKey, next)
+	err = b.store.SetClientServerConfig(ctx, clientKey, next)
+	b.invalidateClient(clientKey)
+	if err != nil {
+		return err
+	}
+	b.clients.Publish(eventbus.ClientEvent{Key: clientKey})
+	return nil
 }
 
 // DeleteClient 删除一条客户端注册记录。
@@ -453,16 +367,18 @@ func (b *Bindings) DeleteClient(parent context.Context, clientKey string) (bool,
 	if err != nil {
 		return false, err
 	}
+	b.invalidateClient(clientKey)
 	if deleted {
 		if _, err := b.store.DeleteClientTraffic(ctx, clientKey); err != nil {
 			logging.Warnf("access: delete client traffic: %v", err)
 		}
+		b.clients.Publish(eventbus.ClientEvent{Key: clientKey, Deleted: true})
 	}
 	return deleted, nil
 }
 
 // ClientSnapshot 返回按 client_key 升序排列的全部客户端；读库失败只告警并返回空表。
-func (b *Bindings) ClientSnapshot(parent context.Context) []ClientBinding {
+func (b *Bindings) ClientSnapshot(parent context.Context) []store.ClientBinding {
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
 	rows, err := b.store.ListClients(ctx)
@@ -470,16 +386,8 @@ func (b *Bindings) ClientSnapshot(parent context.Context) []ClientBinding {
 		logging.Warnf("access: list clients: %v", err)
 		return nil
 	}
-	out := make([]ClientBinding, 0, len(rows))
-	for _, c := range rows {
-		out = append(out, ClientBinding{ClientKey: c.Key, ClientType: c.Type, Config: c.Config,
-			ServerConfig: c.ServerConfig, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt})
-	}
-	return out
+	return rows
 }
-
-// Close 释放底层存储。
-func (b *Bindings) Close() error { return b.store.Close() }
 
 // --- 接入密钥（范围 key）---
 

@@ -22,6 +22,7 @@ import (
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/portmap"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/ratelimit"
@@ -95,7 +96,7 @@ func TestPortMapEndToEnd(t *testing.T) {
 	sessions := transport.NewSessionManager()
 	limits := ratelimit.NewRegistry()
 	meter := traffic.NewMeter(limits)
-	svc := core.NewConnectorService(&cfg, sessions, nil, limits)
+	svc := core.NewConnectorServiceWith(&cfg, sessions, nil, limits)
 	svc.SetTraffic(meter)
 	// 关掉心跳：本用例只关心端口映射链路，不需要探测噪声。
 	svc.ApplyHeartbeat(0, 0)
@@ -114,7 +115,7 @@ func TestPortMapEndToEnd(t *testing.T) {
 	}
 	// 映射限速应已灌进注册表（按映射身份隔离）。
 	mpc := m.Config
-	if up, down := limits.Limits(portmap.Identity(1)); up != mpc.UpLimit || down != mpc.DownLimit {
+	if up, down := limitRates(limits, portmap.Identity(1)); up != mpc.UpLimit || down != mpc.DownLimit {
 		t.Fatalf("limits after Start = (%d,%d), want (%d,%d)", up, down, mpc.UpLimit, mpc.DownLimit)
 	}
 
@@ -193,7 +194,7 @@ func TestPortMapEndToEnd(t *testing.T) {
 		t.Fatalf("update limits: %v", err)
 	}
 	pm.Sync(ctx)
-	if up, down := limits.Limits(portmap.Identity(1)); up != spc.UpLimit || down != spc.DownLimit {
+	if up, down := limitRates(limits, portmap.Identity(1)); up != spc.UpLimit || down != spc.DownLimit {
 		t.Fatalf("limits after update = (%d,%d), want (%d,%d)", up, down, spc.UpLimit, spc.DownLimit)
 	}
 	if got := pm.ListeningIDs(); len(got) != 1 || !got[1] {
@@ -278,4 +279,10 @@ func tlsRoundTrip(t *testing.T, port int, payload string) {
 	if string(buf) != payload {
 		t.Fatalf("TLS echo mismatch: got %q, want %q", buf, payload)
 	}
+}
+
+// limitRates 读取某身份当前的上下行限速；生产代码只用 Pair，读口留在测试里。
+func limitRates(r *ratelimit.Registry, id identity.Identity) (up, down int64) {
+	p := r.Pair(id)
+	return p.Up.Rate(), p.Down.Rate()
 }

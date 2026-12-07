@@ -23,7 +23,7 @@ import (
 // protocolNames 是管理台下拉用的协议清单。
 func protocolNames() []string {
 	return []string{
-		string(store.ProtocolVMess),
+		string(store.ProtocolVMESS),
 		string(store.ProtocolVLESS),
 		string(store.ProtocolVNV1),
 		string(store.ProtocolSS),
@@ -153,22 +153,22 @@ func (s *AdminService) apiClients(w http.ResponseWriter, r *http.Request) {
 	// 已注册但此刻没接进来的客户端也要可见
 	if s.opts.Bindings != nil {
 		for _, cb := range s.opts.Bindings.ClientSnapshot(r.Context()) {
-			if online[cb.ClientKey] || platform != "" {
+			if online[cb.Key] || platform != "" {
 				continue
 			}
-			if q != "" && !strings.Contains(strings.ToLower(cb.ClientKey), q) {
+			if q != "" && !strings.Contains(strings.ToLower(cb.Key), q) {
 				continue
 			}
-			group, name := splitClientKey(cb.ClientKey)
+			group, name := splitClientKey(cb.Key)
 			row := apiClientDTO{
-				Key:        cb.ClientKey,
+				Key:        cb.Key,
 				Group:      group,
 				Name:       name,
-				Local:      cb.ClientType == store.ClientTypeLocal,
+				Local:      cb.Type == store.ClientTypeLocal,
 				Outbounds:  []string{},
 				Interfaces: []apiIfaceDTO{},
 			}
-			if tr, ok := clientTraffic[cb.ClientKey]; ok {
+			if tr, ok := clientTraffic[cb.Key]; ok {
 				row.UpBytes, row.DownBytes = tr.Up, tr.Down
 			}
 			rows = append(rows, row)
@@ -239,7 +239,7 @@ func (s *AdminService) apiClientDetail(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Bindings != nil {
 		if cb, ok := s.opts.Bindings.LookupClient(r.Context(), name); ok {
 			out.HasStored = true
-			out.Local = cb.ClientType == store.ClientTypeLocal
+			out.Local = cb.Type == store.ClientTypeLocal
 			out.UpdatedAt = cb.UpdatedAt.Format("2006-01-02 15:04:05")
 			switch {
 			case cb.ServerConfig == "":
@@ -470,7 +470,6 @@ type apiUserDTO struct {
 	Enabled     bool   `json:"enabled"`
 	LimitUpKB   int64  `json:"limit_up_kb"`
 	LimitDownKB int64  `json:"limit_down_kb"`
-	Concurrency int    `json:"concurrency"`
 	LogLevel    string `json:"log_level"`
 	// Rule 是该用户使用的出站规则名；空表示按内置 default。
 	Rule      string `json:"rule"`
@@ -499,7 +498,7 @@ func (s *AdminService) apiUsers(w http.ResponseWriter, r *http.Request) {
 		if bindings[i].Protocol != bindings[j].Protocol {
 			return bindings[i].Protocol < bindings[j].Protocol
 		}
-		return bindings[i].UserKey < bindings[j].UserKey
+		return bindings[i].Key < bindings[j].Key
 	})
 	userTraffic, _ := s.trafficMaps(r.Context())
 	shareHost := s.shareHost(r)
@@ -513,20 +512,19 @@ func (s *AdminService) apiUsers(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if q != "" {
-			hay := strings.ToLower(b.UserKey + "\x00" + b.Client + "\x00" + b.Name)
+			hay := strings.ToLower(b.Key + "\x00" + b.Client + "\x00" + b.Name)
 			if !strings.Contains(hay, q) {
 				continue
 			}
 		}
 		row := apiUserDTO{
 			Protocol:    string(b.Protocol),
-			UserKey:     b.UserKey,
+			UserKey:     b.Key,
 			Name:        b.Name,
 			Client:      b.Client,
 			Enabled:     b.Status == store.UserEnabled,
 			LimitUpKB:   b.Config.UpLimit / 1024,
 			LimitDownKB: b.Config.DownLimit / 1024,
-			Concurrency: b.Config.Concurrency,
 			LogLevel:    b.Config.LogLevel,
 			Rule:        b.Config.Rule,
 			CreatedAt:   b.CreatedAt.Format("2006-01-02 15:04:05"),
@@ -543,19 +541,19 @@ func (s *AdminService) apiUsers(w http.ResponseWriter, r *http.Request) {
 			target := shareTarget{Host: shareHost, Port: vmessPort}
 			if b.Protocol == store.ProtocolSS {
 				target.Port = ssPort
-				row.ShareLink = ssLink(target, row.SSMethod, b.UserKey, b.Name)
-			} else if b.Protocol == store.ProtocolVMess {
-				row.ShareLink = linkForPort(target, b.UserKey, true)
+				row.ShareLink = ssLink(target, row.SSMethod, b.Key, b.Name)
+			} else if b.Protocol == store.ProtocolVMESS {
+				row.ShareLink = linkForPort(target, b.Key, true)
 			} else {
 				target.Port, target.TLS = vlessPort, vlessTLS
-				row.ShareLink = linkForPort(target, b.UserKey, false)
+				row.ShareLink = linkForPort(target, b.Key, false)
 				// 只有自签证书才需要旧内核的兼容链接：受信证书两代客户端都直连通过。
 				if vlessPort > 0 && vlessTLS != nil && vlessTLS.SelfSigned {
-					row.ShareLinkLegacy = vlessLinkLegacy(target, b.UserKey, shareName(b.UserKey))
+					row.ShareLinkLegacy = vlessLinkLegacy(target, b.Key, shareName(b.Key))
 				}
 			}
 		}
-		if tr, ok := userTraffic[userTrafficKey(b.Protocol, b.UserKey)]; ok {
+		if tr, ok := userTraffic[userTrafficKey(b.Protocol, b.Key)]; ok {
 			row.UpBytes, row.DownBytes = tr.Up, tr.Down
 		}
 		rows = append(rows, row)
@@ -638,7 +636,7 @@ func (s *AdminService) apiUserSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 读取、合并、写回在同一把写锁内完成：两个管理员分别改限速与规则不会互相覆盖。
-	saved, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *Binding) error {
+	saved, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if in.SSMethod != nil {
 			if p != store.ProtocolSS {
 				return errSSMethodNotForProtocol
@@ -707,7 +705,7 @@ func (s *AdminService) apiUserStatus(w http.ResponseWriter, r *http.Request) {
 	if raw == "true" || raw == "1" {
 		status = store.UserEnabled
 	}
-	_, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *Binding) error {
+	_, err := s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if cur.Name == "" {
 			return errUserNotRegistered
 		}
@@ -728,10 +726,9 @@ func (s *AdminService) apiUserStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type apiUserLimitsIn struct {
-	UpKB        int64  `json:"up_kbps"`
-	DownKB      int64  `json:"down_kbps"`
-	Concurrency int    `json:"concurrency"`
-	LogLevel    string `json:"log_level"`
+	UpKB     int64  `json:"up_kbps"`
+	DownKB   int64  `json:"down_kbps"`
+	LogLevel string `json:"log_level"`
 	// Rule 是出站规则名；空表示回到内置 default。
 	Rule string `json:"rule"`
 }
@@ -750,10 +747,6 @@ func (s *AdminService) apiUserLimits(w http.ResponseWriter, r *http.Request) {
 		apiFailKey(w, r, http.StatusBadRequest, msgLimitNegative)
 		return
 	}
-	if in.Concurrency < 0 {
-		apiFailKey(w, r, http.StatusBadRequest, msgConcurrencyNeg)
-		return
-	}
 	level, err := parseLogLevel(in.LogLevel)
 	if err != nil {
 		apiFailKey(w, r, http.StatusBadRequest, msgOpFailedDetail, err)
@@ -764,14 +757,13 @@ func (s *AdminService) apiUserLimits(w http.ResponseWriter, r *http.Request) {
 		apiFailKey(w, r, http.StatusBadRequest, msgRuleUnknown, userRule)
 		return
 	}
-	_, err = s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *Binding) error {
+	_, err = s.opts.Bindings.UpdateUser(r.Context(), p, key, func(cur *store.UserBinding) error {
 		if cur.Name == "" {
 			return errUserNotRegistered
 		}
 		cur.Config.UpLimit = in.UpKB * 1024
 		cur.Config.DownLimit = in.DownKB * 1024
 		cur.Config.LogLevel = level
-		cur.Config.Concurrency = in.Concurrency
 		cur.Config.Rule = userRule
 		return nil
 	})
@@ -785,7 +777,7 @@ func (s *AdminService) apiUserLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logging.Info("admin: user config saved", "protocol", p, "user_key", key,
-		"up_kbps", in.UpKB, "down_kbps", in.DownKB, "concurrency", in.Concurrency,
+		"up_kbps", in.UpKB, "down_kbps", in.DownKB,
 		"log_level", level, "rule", userRule, "actor", actorOf(r))
 	apiOK(w, map[string]any{"protocol": p, "user_key": key})
 }

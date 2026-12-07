@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hhy50/vnray/internal/logging"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
@@ -29,8 +29,7 @@ type VNRayUserPlugin struct {
 	servers  sync.Map
 	store    store.Store
 	listener tcp.EventListener
-	users    transport.UserRegistry
-	userCfg  UserConfigProvider
+	bindings *access.Bindings
 	clients  ClientSessionLookup
 	cfg      *tcp.SessionConfig
 	server   *tcp.Server
@@ -43,24 +42,18 @@ func (p *VNRayUserPlugin) SetTraffic(m *traffic.Meter) { p.traffic = m }
 // VNRayUserDependencies 声明独立用户入站的运行依赖。
 type VNRayUserDependencies struct {
 	Events        tcp.EventListener
-	Users         transport.UserRegistry
-	UserConfig    UserConfigProvider
+	Bindings      *access.Bindings
 	Clients       ClientSessionLookup
 	SessionConfig *tcp.SessionConfig
 }
 
 // NewVNRayUserPlugin 创建由装配层注入依赖的用户入站。
 func NewVNRayUserPlugin(st store.Store, deps VNRayUserDependencies) *VNRayUserPlugin {
-	p := &VNRayUserPlugin{store: st, users: deps.Users, userCfg: deps.UserConfig, clients: deps.Clients, cfg: deps.SessionConfig, runtime: plugin.NewRuntime()}
+	p := &VNRayUserPlugin{store: st, bindings: deps.Bindings, clients: deps.Clients, cfg: deps.SessionConfig, runtime: plugin.NewRuntime()}
 	if deps.Events != nil {
 		p.listener = newVNRayUserListener(deps.Events, p)
 	}
 	return p
-}
-
-// UserConfigProvider supplies per-user settings used while authenticating a user session.
-type UserConfigProvider interface {
-	UserConfig(context.Context, store.Protocol, string) (store.UserConfig, bool)
 }
 
 // ClientSessionLookup provides the live client details returned in a successful user auth reply.
@@ -103,22 +96,22 @@ func (l *vnrayUserListener) Handshake(session tcp.Session) (tcp.SessionInfo, err
 		return tcp.SessionInfo{}, err
 	}
 	p := l.plugin
-	if p.users == nil {
+	if p.bindings == nil {
 		return rejectUserAuth(stream, "user access is not enabled")
 	}
-	access, ok := p.users.UserFor(p.runtime.Context(), req.Key)
+	u, ok := p.bindings.LookupUser(p.runtime.Context(), store.ProtocolVNV1, req.Key)
 	if !ok {
 		return rejectUserAuth(stream, "user key is not registered")
 	}
-	if !access.Active {
+	if u.Status != store.UserEnabled {
 		return rejectUserAuth(stream, "user is disabled")
 	}
-	reply := protocol.Reply{OK: true, Client: &protocol.ClientInfo{Name: access.Client}}
-	if group, name, found := strings.Cut(access.Client, ":"); found {
+	reply := protocol.Reply{OK: true, Client: &protocol.ClientInfo{Name: u.Client}}
+	if group, name, found := strings.Cut(u.Client, ":"); found {
 		reply.Client.Group, reply.Client.Name = group, name
 	}
 	if p.clients != nil {
-		if info, exists := p.clients.SessionByName(access.Client); exists {
+		if info, exists := p.clients.SessionByName(u.Client); exists {
 			if client, ok := info.Meta.(*transport.Session); ok {
 				reported := client.Info()
 				reply.Client = &reported
@@ -126,15 +119,9 @@ func (l *vnrayUserListener) Handshake(session tcp.Session) (tcp.SessionInfo, err
 		}
 	}
 	protocol.WriteReply(stream, protocol.AuthResult, reply)
-	var level, userRule string
-	if p.userCfg != nil {
-		if cfg, ok := p.userCfg.UserConfig(p.runtime.Context(), store.ProtocolVNV1, req.Key); ok {
-			level, userRule = cfg.LogLevel, cfg.Rule
-		}
-	}
 	return tcp.SessionInfo{Session: session, Remote: session.RemoteAddr().String(), Kind: tcp.KindUser,
-		Name: access.Client, Log: logging.NewScoped(level, "user", req.Key),
-		Meta: transport.UserMeta{Key: req.Key, Name: access.Name, Rule: userRule, Info: req.Info,
+		Name: u.Client, Log: userLog(u, ""),
+		Meta: transport.UserMeta{Key: req.Key, Name: u.Name, Rule: u.Config.Rule, Info: req.Info,
 			Stats: p.traffic.UserStats(store.ProtocolVNV1, req.Key)}}, nil
 }
 
@@ -151,8 +138,8 @@ func (l *vnrayUserListener) OnSessionClose(info *tcp.SessionInfo) {
 }
 
 // NewVNRayUserListener creates the protocol listener for the vnray-user inbound.
-func NewVNRayUserListener(events tcp.EventListener, users transport.UserRegistry, userCfg UserConfigProvider, clients ClientSessionLookup) tcp.EventListener {
-	return newVNRayUserListener(events, &VNRayUserPlugin{users: users, userCfg: userCfg, clients: clients, runtime: plugin.NewRuntime()})
+func NewVNRayUserListener(events tcp.EventListener, bindings *access.Bindings, clients ClientSessionLookup) tcp.EventListener {
+	return newVNRayUserListener(events, &VNRayUserPlugin{bindings: bindings, clients: clients, runtime: plugin.NewRuntime()})
 }
 
 func newVNRayUserListener(events tcp.EventListener, p *VNRayUserPlugin) tcp.EventListener {

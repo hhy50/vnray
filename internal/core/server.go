@@ -9,7 +9,9 @@ import (
 	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/extension"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/metrics"
@@ -116,11 +118,6 @@ func logFilePath(cfg *config.Server) string {
 	}
 }
 
-// newUserRegistry 把绑定表暴露为用户注册表：数据面只认接口，实现由装配层给定。
-func newUserRegistry(userBindings *access.Bindings) transport.UserRegistry {
-	return userBindings
-}
-
 // initServerApp 手写组装服务端进程：绑定表存储 → 绑定表 → 会话管理器 →
 // 数据面服务（+ 管理面，可选）→ Instance；字段间依赖关系一目了然，
 func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, error) {
@@ -161,7 +158,7 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 		cancel()
 	}
 	userInbound := inbound.NewVNRayUserPlugin(st, inbound.VNRayUserDependencies{
-		Events: sessions, Users: newUserRegistry(bindings), UserConfig: bindings,
+		Events: sessions, Bindings: bindings,
 		Clients: sessions, SessionConfig: sessionConfigFromSettings(settings.Session),
 	})
 	v2ray := inbound.NewV2RayPlugin(st, bindings, exits, limits)
@@ -179,6 +176,13 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 	bindings.Watch(func(c access.UserChange) {
 		propagateUserChange(c, limits, plugins, meter)
 	})
+	// 客户端与插件变更尚无运行时消费者，监听器先落结构化日志，作为统一分发点。
+	bindings.WatchClient(func(c eventbus.ClientEvent) {
+		logging.Info("core: client binding changed", "client", c.Key, "deleted", c.Deleted)
+	})
+	plugins.WatchPlugins(func(e eventbus.PluginEvent) {
+		logging.Info("core: plugin changed", "plugin", e.Name, "action", e.Action)
+	})
 	if err := seedLimits(appctx, st, limits, meter); err != nil {
 		return nil, err
 	}
@@ -192,10 +196,10 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 		}
 	}()
 	bindings.Watch(func(access.UserChange) { monitoring.InvalidateUsers() })
-	svc := NewConnectorServiceWith(cfg, sessions, newUserRegistry(bindings), limits,
+	svc := NewConnectorServiceWith(cfg, sessions, bindings, limits,
 		tcp.WithSessionConfig(sessionConfigFromSettings(settings.Session)))
 	svc.ApplyHeartbeat(heartbeatIntervalOf(settings.Heartbeat), settings.Heartbeat.Timeout.Std())
-	svc.SetSessionConfig(bindings)
+	svc.SetBindings(bindings)
 	svc.SetExitResolver(exits)
 	svc.SetTraffic(meter)
 	svc.SetRules(rules)
@@ -231,9 +235,9 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 // propagateUserChange 把一条用户变更分发给运行时消费者：限速注册表与流量记账器
 // （各类用户都限速、都计数）以及全部实现了 UserSyncer 的插件（各自按类型过滤）。
 func propagateUserChange(c access.UserChange, limits *ratelimit.Registry, plugins *plugin.Manager, meter *traffic.Meter) {
-	identity := ratelimit.Identity(c.Protocol, c.Key)
+	id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
 	if c.Deleted {
-		limits.Forget(identity)
+		limits.Forget(id)
 		if meter != nil {
 			meter.ForgetUser(c.Protocol, c.Key)
 		}
@@ -241,8 +245,7 @@ func propagateUserChange(c access.UserChange, limits *ratelimit.Registry, plugin
 		if meter != nil {
 			meter.RestoreUser(c.Protocol, c.Key)
 		}
-		limits.Apply(identity, c.Config.UpLimit, c.Config.DownLimit)
-		limits.Concurrency(identity, c.Config.Concurrency)
+		limits.Apply(id, c.Config.UpLimit, c.Config.DownLimit)
 	}
 	plugins.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
 }
@@ -263,8 +266,8 @@ func seedLimits(ctx context.Context, st userSeedStore, limits *ratelimit.Registr
 		if meter != nil {
 			meter.RestoreUser(u.Protocol, u.Key)
 		}
-		limits.Apply(ratelimit.Identity(u.Protocol, u.Key), u.Config.UpLimit, u.Config.DownLimit)
-		limits.Concurrency(ratelimit.Identity(u.Protocol, u.Key), u.Config.Concurrency)
+		limits.Apply(identity.Identity{Protocol: string(u.Protocol), Key: u.Key},
+			u.Config.UpLimit, u.Config.DownLimit)
 	}
 	return nil
 }

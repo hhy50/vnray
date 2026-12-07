@@ -10,6 +10,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/dispatch"
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
@@ -23,11 +24,11 @@ import (
 	"github.com/hhy50/vnray/vmess"
 )
 
-// relayDeps 汇总两个入站共用的装配件：用户表、会话表、限速与流量记账。
+// relayDeps 汇总两个入站共用的装配件：已解析用户、会话表、限速与流量记账。
 // proto 是本次连接的协议（vmess / vless），限速与流量统计都按它命名身份。
 type relayDeps struct {
 	ctx     context.Context
-	users   UserStore
+	account store.UserBinding
 	rules   RuleEvaluator
 	exits   transport.ExitResolver
 	limits  *ratelimit.Registry
@@ -62,12 +63,12 @@ func (d relayDeps) boundClient(log *logging.Scoped, proto, client, target string
 	return exit
 }
 
-// options 汇总该 uuid 的限速与流量统计选项；跨 mux 子连接合计，与单连接共用
+// options 汇总该用户的限速与流量统计选项；跨 mux 子连接合计，与单连接共用
 // 同一对桶。
-func (d relayDeps) options(user, client string) transport.ProxyOptions {
+func (d relayDeps) options(client string) transport.ProxyOptions {
 	o := transport.ProxyOptions{Context: d.ctx}
 	if d.limits != nil {
-		pair := d.limits.Pair(ratelimit.Identity(d.proto, user))
+		pair := d.limits.Pair(identity.Identity{Protocol: string(d.proto), Key: d.account.Key})
 		o.UpLimit, o.DownLimit, o.Stats = pair.Up, pair.Down, pair.Stats
 	}
 	if d.traffic != nil {
@@ -83,56 +84,46 @@ const udpIdle = 2 * time.Minute
 // relaySingle 单连接路径：开一条隧道双向搬运，返回时关闭入站连接与隧道。
 // proto、network 与 origin 都取自入站解析结果，pump 用固定路径常量，只传这次连接
 // 真正不同的参数。UDP 隧道按数据报搬运（无半关闭），TCP 沿用字节流半关闭泵。
-func relaySingle(d relayDeps, log *logging.Scoped, id identity.Identity, target dispatch.Destination, network string, conn net.Conn) {
+func relaySingle(d relayDeps, log *logging.Scoped, id identity.Identity, client string, target dispatch.Destination, network string, conn net.Conn) {
 	defer d.stats.OpenStream().CloseStream()
 	d.stats.Request()
 	proto := string(d.proto)
 	tgt := target.String()
-	policy := userPolicy{users: d.users, rules: d.rules, proto: d.proto, key: id.Key}
+	policy := userPolicy{rules: d.rules, rule: d.account.Config.Rule, active: d.account.Status == store.UserEnabled}
 	direct, err := policy.check(d.ctx, target.Host)
 	if err != nil {
-		log.Info(proto+": destination denied", "client", id.Client, "target", tgt, "err", err)
+		log.Info(proto+": destination denied", "client", client, "target", tgt, "err", err)
 		_ = conn.Close()
 		return
 	}
-	sess := d.boundClient(log, proto, id.Client, tgt)
+	sess := d.boundClient(log, proto, client, tgt)
 	if sess == nil {
 		_ = conn.Close()
 		return
 	}
-	// 用户级并发：占一个并发位再建隧道，超限排队。
-	if d.limits != nil {
-		gate := d.limits.Gate(ratelimit.Identity(d.proto, id.Key))
-		if err := acquireUserGate(d.ctx, gate); err != nil {
-			log.Warn(proto+": user concurrency limit reached", "client", id.Client, "target", tgt, "err", err)
-			_ = conn.Close()
-			return
-		}
-		defer gate.Release()
-	}
 	tunnel, err := transport.OpenTunnel(d.ctx, sess, target, protocol.TunnelRequest{Origin: proto, Network: network, Direct: direct})
 	if err != nil {
-		log.Warn(proto+": open tunnel failed", "client", id.Client, "target", tgt, "err", err)
+		log.Warn(proto+": open tunnel failed", "client", client, "target", tgt, "err", err)
 		_ = conn.Close()
 		return
 	}
-	log.Debug(proto+": tunnel established", "client", id.Client, "target", tgt, "network", network)
+	log.Debug(proto+": tunnel established", "client", client, "target", tgt, "network", network)
 	if network == "udp" {
 		transport.ProxyDatagramBidirectional(
 			udpInbound(d.proto, conn), protocol.NewDatagramConn(tunnel),
-			pumpSingle+".udp", udpIdle, d.options(id.Key, id.Client))
+			pumpSingle+".udp", udpIdle, d.options(client))
 	} else {
-		transport.ProxyBidirectional(conn, tunnel, pumpSingle, d.options(id.Key, id.Client))
+		transport.ProxyBidirectional(conn, tunnel, pumpSingle, d.options(client))
 	}
 	_ = conn.Close()
 	_ = tunnel.Close()
-	log.Debug(proto+": tunnel closed", "client", id.Client, "target", tgt)
+	log.Debug(proto+": tunnel closed", "client", client, "target", tgt)
 }
 
 // udpInbound 把入站侧连接适配成数据报端点：vmess 的 chunk 边界天然是数据报（*vmess.Conn
 // 原生实现 DatagramConn），vless 是 [2B len] 明文流，用 protocol.NewDatagramConn 包裹。
 func udpInbound(proto store.Protocol, conn net.Conn) transport.DatagramConn {
-	if proto == store.ProtocolVMess {
+	if proto == store.ProtocolVMESS {
 		return conn.(*vmess.Conn)
 	}
 	return protocol.NewDatagramConn(conn)
@@ -140,26 +131,26 @@ func udpInbound(proto store.Protocol, conn net.Conn) transport.DatagramConn {
 
 // serveMuxConn mux 主连接路径：把已认证的主连接交给 mux 服务端，每条子连接
 // 各开一条隧道，真实目标在各子连接帧里。
-func serveMuxConn(d relayDeps, log *logging.Scoped, id identity.Identity, conn net.Conn) {
+func serveMuxConn(d relayDeps, log *logging.Scoped, id identity.Identity, client string, bindings *access.Bindings, conn net.Conn) {
 	proto := string(d.proto)
-	sess := d.boundClient(log, proto, id.Client, vmess.MuxCoolHost)
+	sess := d.boundClient(log, proto, client, vmess.MuxCoolHost)
 	if sess == nil {
 		_ = conn.Close()
 		return
 	}
 	srv := mux.NewServer(&muxTunnel{
-		log: log, client: id.Client, sess: sess,
-		limits: d.limits, identity: ratelimit.Identity(d.proto, id.Key),
-		opts:   d.options(id.Key, id.Client),
-		policy: userPolicy{users: d.users, rules: d.rules, proto: d.proto, key: id.Key},
+		log: log, client: client, sess: sess,
+		limits:   d.limits,
+		opts:     d.options(client),
+		bindings: bindings, proto: d.proto, key: id.Key, rules: d.rules,
 	})
-	log.Info(proto+": mux session started", "client", id.Client, "target", vmess.MuxCoolHost)
+	log.Info(proto+": mux session started", "client", client, "target", vmess.MuxCoolHost)
 	if err := srv.ServeContext(d.ctx, conn); err != nil {
 		log.Warn(proto+": mux session ended",
-			"client", id.Client, "target", vmess.MuxCoolHost, "err", err)
+			"client", client, "target", vmess.MuxCoolHost, "err", err)
 		return
 	}
-	log.Info(proto+": mux session closed", "client", id.Client, "target", vmess.MuxCoolHost)
+	log.Info(proto+": mux session closed", "client", client, "target", vmess.MuxCoolHost)
 }
 
 // muxTunnel 实现 mux.Handler：为每条 mux 子连接开隧道并按 uuid 限速搬运。
@@ -168,9 +159,24 @@ type muxTunnel struct {
 	client   string
 	sess     transport.Exit
 	limits   *ratelimit.Registry
-	identity string
 	opts     transport.ProxyOptions
-	policy   userPolicy
+	bindings *access.Bindings
+	proto    store.Protocol
+	key      string
+	rules    RuleEvaluator
+}
+
+// policy 按当前用户记录重算规则：mux 会话可能存活很久，管理台改规则后新子连接
+// 必须立刻跟随，不能沿用会话建立时的快照。
+func (m *muxTunnel) policy(ctx context.Context) userPolicy {
+	p := userPolicy{rules: m.rules}
+	if m.bindings == nil {
+		return p
+	}
+	if u, ok := m.bindings.LookupUser(ctx, m.proto, m.key); ok {
+		p.rule, p.active = u.Config.Rule, u.Status == store.UserEnabled
+	}
+	return p
 }
 
 // Open 开隧道并双向搬运；返回时子连接结束，mux.Conn 随之发出 End 帧。
@@ -185,21 +191,11 @@ func (m *muxTunnel) Open(target mux.Target, conn *mux.Conn) {
 		return
 	}
 	// mux 主连接没有真实目标，必须逐条子连接检查当前用户规则。
-	direct, err := m.policy.check(ctx, target.Host)
+	direct, err := m.policy(ctx).check(ctx, target.Host)
 	if err != nil {
 		m.log.Info("mux: destination denied", "client", m.client, "target", target.String(), "err", err)
 		_ = conn.CloseWithError()
 		return
-	}
-	// 用户级并发：每条 mux 子连接占一个并发位，超限排队。
-	if m.limits != nil {
-		gate := m.limits.Gate(m.identity)
-		if err := acquireUserGate(ctx, gate); err != nil {
-			m.log.Warn("mux: user concurrency limit reached", "client", m.client, "target", target.String(), "err", err)
-			_ = conn.CloseWithError()
-			return
-		}
-		defer gate.Release()
 	}
 	tunnel, err := transport.OpenTunnel(ctx, m.sess,
 		dispatch.Destination{Host: target.Host, Port: target.Port, Network: target.Network},

@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/monitor"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/store"
@@ -21,10 +22,11 @@ type TrafficReader interface {
 	ListClientTraffic(context.Context) ([]store.ClientTraffic, error)
 }
 
-// PluginRegistry 提供管理面所需的插件查询能力。
+// PluginRegistry 提供管理面所需的插件查询与状态变更发布能力。
 type PluginRegistry interface {
 	List() []plugin.Status
 	Get(string) (plugin.Plugin, error)
+	NotifyPlugin(name string, action eventbus.PluginAction)
 }
 
 // MappingSettings 提供端口映射的提交与运行态发布入口。
@@ -42,12 +44,12 @@ type MappingStatus interface {
 
 // UserBindings 提供管理面所需的用户、客户端与密钥操作。
 type UserBindings interface {
-	Snapshot(context.Context) []Binding
-	Lookup(context.Context, store.Protocol, string) (Binding, bool)
-	UpdateUser(context.Context, store.Protocol, string, func(*Binding) error) (Binding, error)
+	Snapshot(context.Context) []store.UserBinding
+	LookupUser(context.Context, store.Protocol, string) (store.UserBinding, bool)
+	UpdateUser(context.Context, store.Protocol, string, func(*store.UserBinding) error) (store.UserBinding, error)
 	DeleteUser(context.Context, store.Protocol, string) (bool, error)
-	ClientSnapshot(context.Context) []ClientBinding
-	LookupClient(context.Context, string) (ClientBinding, bool)
+	ClientSnapshot(context.Context) []store.ClientBinding
+	LookupClient(context.Context, string) (store.ClientBinding, bool)
 	SaveClientServerConfig(context.Context, string, string) error
 	UpdateClientServerConfig(context.Context, string, func(string) (string, error)) error
 	PushClientConfig(context.Context, *transport.Session) error

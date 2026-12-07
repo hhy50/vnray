@@ -35,13 +35,13 @@ func TestMonitoringAssemblyPersistenceAndConfiguration(t *testing.T) {
 	}
 	defer st.Close()
 	meter := traffic.NewMeter(nil)
-	for _, proto := range []store.Protocol{store.ProtocolSS, store.ProtocolVMess} {
+	for _, proto := range []store.Protocol{store.ProtocolSS, store.ProtocolVMESS} {
 		if err := st.SetUser(ctx, store.UserBinding{Protocol: proto, Key: "private-user-credential", Name: "same-name", Client: "edge", Status: store.UserEnabled}); err != nil {
 			t.Fatal(err)
 		}
 		meter.RestoreUser(proto, "private-user-credential")
 	}
-	meter.UserStats(store.ProtocolVMess, "private-user-credential").Request()
+	meter.UserStats(store.ProtocolVMESS, "private-user-credential").Request()
 	settings := config.DefaultServiceSettings()
 	settings.MetricsEnabled = true
 	s, err := newMonitoring(st, meter, settings, storage)

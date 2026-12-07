@@ -2,12 +2,12 @@ package core
 
 import (
 	"context"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"strings"
 	"testing"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/rule"
@@ -138,13 +138,13 @@ func TestUserRuleEnforcedOnForward(t *testing.T) {
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	sessions := transport.NewSessionManager()
-	bindings := admin.NewBindings(st)
+	bindings := access.NewBindings(st)
 	local, err := buildLocalExit(config.ServerProxySettings{Routing: config.DefaultServerProxyRouting()})
 	if err != nil {
 		t.Fatalf("build local exit: %v", err)
 	}
 	svc := NewConnectorServiceWith(&cfg, sessions, bindings, nil)
-	svc.SetSessionConfig(bindings)
+	svc.SetBindings(bindings)
 	exits := &exitResolver{remote: sessions}
 	exits.SetLocal(local)
 	svc.SetExitResolver(exits)
@@ -154,7 +154,7 @@ func TestUserRuleEnforcedOnForward(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.Drain(context.Background()) })
 
-	users := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(sessions, bindings, bindings, sessions))
+	users := tcp.NewServer("127.0.0.1:0", inbound.NewVNRayUserListener(sessions, bindings, sessions))
 	if err := users.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

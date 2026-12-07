@@ -15,6 +15,7 @@ import (
 
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/store"
@@ -382,6 +383,7 @@ func (s *AdminService) apiPluginAction(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		logging.Info("admin: plugin enabled", "plugin", name, "actor", actorOf(r))
+		s.opts.Plugins.NotifyPlugin(name, eventbus.PluginEnabled)
 	case "stop":
 		if err := p.Disable(ctx); err != nil {
 			logging.Error("admin: plugin disable failed", "plugin", name, "err", err)
@@ -389,6 +391,7 @@ func (s *AdminService) apiPluginAction(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		logging.Info("admin: plugin disabled", "plugin", name, "actor", actorOf(r))
+		s.opts.Plugins.NotifyPlugin(name, eventbus.PluginDisabled)
 	case "port":
 		ports, err := portsFromParams(in.Params)
 		if err != nil {
@@ -402,6 +405,7 @@ func (s *AdminService) apiPluginAction(w http.ResponseWriter, r *http.Request, a
 				return
 			}
 			logging.Info("admin: plugin ports updated", "plugin", name, "ports", ports, "actor", actorOf(r))
+			s.opts.Plugins.NotifyPlugin(name, eventbus.PluginPortsChanged)
 			break
 		}
 		setter, ok := p.(plugin.PortSetter)
@@ -427,6 +431,7 @@ func (s *AdminService) apiPluginAction(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		logging.Info("admin: plugin port updated", "plugin", name, "port", port, "actor", actorOf(r))
+		s.opts.Plugins.NotifyPlugin(name, eventbus.PluginPortsChanged)
 	case "tls":
 		setter, ok := p.(plugin.TLSSetter)
 		if !ok {
@@ -445,6 +450,7 @@ func (s *AdminService) apiPluginAction(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		logging.Info("admin: plugin tls updated", "plugin", name, "enabled", enabled, "sni", sni, "actor", actorOf(r))
+		s.opts.Plugins.NotifyPlugin(name, eventbus.PluginTLSChanged)
 	default:
 		apiFailKey(w, r, http.StatusBadRequest, msgUnsupportedAction)
 		return

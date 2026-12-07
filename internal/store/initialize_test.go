@@ -14,7 +14,7 @@ func testInitialData() InitialData {
 		AuthKey:  AuthKey{Key: "initial-key", Scope: "*"},
 		Settings: map[string]string{"log_level": "info", "heartbeat": "default"},
 		Rules:    map[string]string{"rule.default": `{"reject":["blocked.example"]}`},
-		Plugins:  []PluginState{{Name: "v2ray", Status: PluginEnabled, Config: PluginConfig{Ports: map[Protocol]int{ProtocolVMess: 11120}}}},
+		Plugins:  []PluginState{{Name: "v2ray", Status: PluginEnabled, Config: PluginConfig{Ports: map[Protocol]int{ProtocolVMESS: 11120}}}},
 	}
 }
 
@@ -52,7 +52,7 @@ func TestInitializeRollbackAndRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			db = st.(GORMSource).GORM()
-			for _, model := range []any{&authKeyModel{}, &serviceSettingsModel{}, &PluginState{}, &initializationModel{}} {
+			for _, model := range []any{&AuthKeyModel{}, &serviceSettingsModel{}, &PluginState{}, &initializationModel{}} {
 				var count int64
 				if err := db.Model(model).Count(&count).Error; err != nil || count != 0 {
 					t.Fatalf("rollback left %T: count=%d err=%v", model, count, err)

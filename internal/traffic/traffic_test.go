@@ -212,9 +212,9 @@ func TestFlushPrefersBatch(t *testing.T) {
 	st := &countingStore{Store: testStore(t)}
 	m := NewMeter(nil)
 	m.RestoreUser(store.ProtocolVNV1, "alice")
-	m.RestoreUser(store.ProtocolVMess, "uuid-1")
+	m.RestoreUser(store.ProtocolVMESS, "uuid-1")
 	m.UserStats(store.ProtocolVNV1, "alice").UpWrite.Add(10)
-	m.UserStats(store.ProtocolVMess, "uuid-1").UpWrite.Add(20)
+	m.UserStats(store.ProtocolVMESS, "uuid-1").UpWrite.Add(20)
 	m.ClientStats("edge-1").DownWrite.Add(30)
 
 	if err := m.Flush(ctx, st); err != nil {

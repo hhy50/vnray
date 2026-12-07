@@ -36,12 +36,6 @@ type Request struct {
 	bodyIV  [16]byte
 }
 
-// IsMux 判断该请求是否是 mux 主连接：命令为 Mux，或目标为标记域名
-// v1.mux.cool（v2fly/Xray 服务端即按目标域名识别，命令由客户端从目标推导）。
-func (r *Request) IsMux() bool {
-	return r.Command == RequestCommandMux || r.Target.Host == MuxCoolHost
-}
-
 var errBadSecurity = errors.New("vmess: unsupported security")
 
 // parseRequest 解析 AEAD 头解密出的明文：38B 固定段 + [端口/地址] + 填充 + 4B FNV 校验。

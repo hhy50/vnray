@@ -102,7 +102,7 @@ func TestServiceConfigApplyPersistsAndDispatches(t *testing.T) {
 	limits := ratelimit.NewRegistry()
 	meter := traffic.NewMeter(limits)
 	cfg := config.DefaultServer()
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	initial := config.DefaultServiceSettings()
 	sc := newServiceConfig(st, svc, meter, nil, nil, initial)
 
@@ -141,7 +141,7 @@ func TestServiceConfigVLESSTLS(t *testing.T) {
 	st := testStore(t)
 	limits := ratelimit.NewRegistry()
 	cfg := config.DefaultServer()
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	initial := config.DefaultServiceSettings()
 	initial.PublicHost = "vpn.example.com"
 	sc := newServiceConfig(st, svc, traffic.NewMeter(limits), nil, nil, initial)
@@ -194,7 +194,7 @@ func TestServiceConfigApplyRejectsInvalid(t *testing.T) {
 	limits := ratelimit.NewRegistry()
 	meter := traffic.NewMeter(limits)
 	cfg := config.DefaultServer()
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	initial := config.DefaultServiceSettings()
 	sc := newServiceConfig(st, svc, meter, nil, nil, initial)
 
@@ -217,7 +217,7 @@ func TestServiceConfigMetricsToggle(t *testing.T) {
 	limits := ratelimit.NewRegistry()
 	meter := traffic.NewMeter(limits)
 	cfg := config.DefaultServer()
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	initial := config.DefaultServiceSettings()
 	initial.MetricsEnabled = true
 	sc := newServiceConfig(st, svc, meter, nil, nil, initial)
@@ -235,7 +235,7 @@ func TestServiceConfigMetricsToggle(t *testing.T) {
 	}
 
 	// 落库的值在新实例上生效：模拟重启后按库里的配置初始化。
-	svc2 := NewConnectorService(&cfg, transport.NewSessionManager(), nil, limits)
+	svc2 := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), nil, limits)
 	loaded := loadServiceSettings(ctx, st, &cfg)
 	if loaded.MetricsEnabled {
 		t.Fatal("stored settings should carry metrics_enabled=false")

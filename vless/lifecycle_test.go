@@ -20,7 +20,7 @@ func TestServerDoneWaitsForHandler(t *testing.T) {
 	entered, interrupted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	finish := func() { once.Do(func() { close(release) }) }
-	srv := NewServer(validator, func(_ identity.Identity, _ Target, _ string, conn net.Conn) {
+	srv := NewServer(validator, func(_ identity.Identity, _ string, _ Target, _ string, conn net.Conn) {
 		close(entered)
 		_, _ = io.Copy(conn, conn)
 		close(interrupted)

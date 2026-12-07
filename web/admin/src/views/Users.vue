@@ -42,7 +42,7 @@ const ruleOptions = computed(() => [
 
 const limitsFor = ref<User | null>(null)
 const limitsSaving = ref(false)
-const limits = reactive({ up_kbps: 0, down_kbps: 0, concurrency: 0, log_level: 'info', rule: '' })
+const limits = reactive({ up_kbps: 0, down_kbps: 0, log_level: 'info', rule: '' })
 
 const logLevels = [
   { value: 'info', label: 'info' },
@@ -169,7 +169,6 @@ function openLimits(u: User) {
   limitsFor.value = u
   limits.up_kbps = u.limit_up_kb
   limits.down_kbps = u.limit_down_kb
-  limits.concurrency = u.concurrency
   limits.log_level = u.log_level || 'info'
   limits.rule = u.rule || 'default'
 }
@@ -182,7 +181,6 @@ async function saveLimits() {
     await api.userLimits(u.protocol, u.user_key, {
       up_kbps: limits.up_kbps,
       down_kbps: limits.down_kbps,
-      concurrency: limits.concurrency,
       log_level: limits.log_level,
       rule: limits.rule,
     })
@@ -303,9 +301,6 @@ onMounted(load)
         <template #default="{ row }">
           <div class="faint">↑ {{ rate(row.limit_up_kb) }}</div>
           <div class="faint">↓ {{ rate(row.limit_down_kb) }}</div>
-          <div class="faint">
-            {{ row.concurrency ? t('users.concurrency', { value: row.concurrency }) : t('common.unlimited') }}
-          </div>
         </template>
       </el-table-column>
 
@@ -448,21 +443,16 @@ onMounted(load)
           <el-input-number v-model="limits.down_kbps" :min="0" controls-position="right" style="width: 100%" />
         </el-form-item>
       </div>
-      <div class="form-row">
-        <el-form-item :label="t('users.maxConcurrency')" style="flex: 1">
-          <el-input-number v-model="limits.concurrency" :min="0" controls-position="right" style="width: 100%" />
-        </el-form-item>
-        <el-form-item :label="t('users.logLevel')" style="flex: 1">
-          <el-select v-model="limits.log_level">
-            <el-option
-              v-for="l in logLevels"
-              :key="l.value"
-              :label="l.value === 'info' ? t('users.logLevelDefault') : l.label"
-              :value="l.value"
-            />
-          </el-select>
-        </el-form-item>
-      </div>
+      <el-form-item :label="t('users.logLevel')">
+        <el-select v-model="limits.log_level" style="width: 100%">
+          <el-option
+            v-for="l in logLevels"
+            :key="l.value"
+            :label="l.value === 'info' ? t('users.logLevelDefault') : l.label"
+            :value="l.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item :label="t('users.ruleLabel')">
         <el-select v-model="limits.rule" filterable style="width: 100%">
           <el-option v-for="r in ruleOptions" :key="r" :label="r" :value="r" />

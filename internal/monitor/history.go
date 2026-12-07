@@ -14,7 +14,8 @@ import (
 )
 
 // WAL 已关闭，崩溃会丢失尚未刷盘的内存尾部；分区由后续写入推动轮转。
-const historyPartitionDuration = 10 * time.Minute
+// 该值同时作为 Read 的分组跨度，调整会一并改变单批读取的时间范围。
+const historyPartitionDuration = 60 * time.Minute
 
 const historyTimestampResolution = 100 * time.Millisecond
 

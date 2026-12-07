@@ -2,14 +2,13 @@ package inbound_test
 
 import (
 	"context"
+	"github.com/hhy50/vnray/internal/access"
 	"testing"
-
-	"github.com/hhy50/vnray/admin"
 )
 
 func TestManagerStartDoesNotSeed(t *testing.T) {
 	st := testStore(t)
-	m := newTestManager(st, admin.NewBindings(st), nil, nil)
+	m := newTestManager(st, access.NewBindings(st), nil, nil)
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

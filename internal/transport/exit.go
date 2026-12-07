@@ -43,7 +43,7 @@ func (m *SessionManager) Resolve(name string) (Exit, bool) {
 	if !ok {
 		return nil, false
 	}
-	client := clientOf(info)
+	client := ClientOf(info)
 	if client == nil {
 		return nil, false
 	}

@@ -62,8 +62,8 @@ func TestUserCacheDoesNotRestoreInvalidatedAccess(t *testing.T) {
 			b := NewBindings(st)
 			done := make(chan bool, 1)
 			go func() {
-				user, ok := b.UserFor(context.Background(), "alice")
-				done <- ok && user.Active
+				u, ok := b.LookupUser(context.Background(), store.ProtocolVNV1, "alice")
+				done <- ok && u.Status == store.UserEnabled
 			}()
 			select {
 			case <-st.read:
@@ -74,7 +74,7 @@ func TestUserCacheDoesNotRestoreInvalidatedAccess(t *testing.T) {
 				if _, err := b.DeleteUser(context.Background(), store.ProtocolVNV1, "alice"); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := b.SetUser(context.Background(), Binding{UserKey: "alice", Protocol: store.ProtocolVNV1, Name: "Alice", Client: "edge", Status: store.UserDisabled}); err != nil {
+			} else if err := b.SaveUser(context.Background(), store.UserBinding{Key: "alice", Protocol: store.ProtocolVNV1, Name: "Alice", Client: "edge", Status: store.UserDisabled}); err != nil {
 				t.Fatal(err)
 			}
 			close(st.release)
@@ -86,7 +86,7 @@ func TestUserCacheDoesNotRestoreInvalidatedAccess(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("lookup did not finish")
 			}
-			if user, ok := b.UserFor(context.Background(), "alice"); ok && user.Active {
+			if u, ok := b.LookupUser(context.Background(), store.ProtocolVNV1, "alice"); ok && u.Status == store.UserEnabled {
 				t.Fatal("stale access remained cached")
 			}
 		})

@@ -101,19 +101,10 @@ func (m *muxTunnel) openUDP(parent context.Context, initial mux.Target, conn *mu
 		if len(routes) >= maxMuxUDPTargets {
 			return nil, errors.New("mux: too many UDP targets")
 		}
-		release := func() {}
-		if m.limits != nil {
-			gate := m.limits.Gate(m.identity)
-			if err := acquireUserGate(ctx, gate); err != nil {
-				return nil, err
-			}
-			release = gate.Release
-		}
 		tunnel, err := transport.OpenTunnel(ctx, m.sess,
 			dispatch.Destination{Host: target.Host, Port: target.Port, Network: "udp"},
 			protocol.TunnelRequest{Origin: "vmess-mux", Network: "udp", Direct: direct})
 		if err != nil {
-			release()
 			return nil, err
 		}
 		routeCtx, routeCancel := context.WithCancel(ctx)
@@ -125,13 +116,12 @@ func (m *muxTunnel) openUDP(parent context.Context, initial mux.Target, conn *mu
 		routine.Go("inbound.mux.udp", func() {
 			defer wg.Done()
 			defer routeCancel()
-			defer release()
 			transport.ProxyDatagramBidirectional(route, protocol.NewDatagramConn(tunnel), pumpMux+".udp", udpIdle, opts)
 		})
 		return route, nil
 	}
 	initial.Network = "udp"
-	direct, err := m.policy.check(ctx, initial.Host)
+	direct, err := m.policy(ctx).check(ctx, initial.Host)
 	if err == nil {
 		_, err = open(initial, direct)
 	}
@@ -150,7 +140,7 @@ func (m *muxTunnel) openUDP(parent context.Context, initial mux.Target, conn *mu
 		default:
 		}
 		// 每个数据报重新检查，避免目标切换或规则热更新沿用旧判定。
-		direct, err := m.policy.check(ctx, target.Host)
+		direct, err := m.policy(ctx).check(ctx, target.Host)
 		if err != nil {
 			m.log.Info("mux: UDP destination denied", "client", m.client, "target", target.String(), "err", err)
 			_ = conn.CloseWithError()

@@ -5,7 +5,6 @@ import (
 	"crypto/md5"
 	"crypto/sha256"
 	"hash"
-	"hash/fnv"
 )
 
 // KDF 派生 AEAD 密钥材料：以外层盐开始的嵌套 HMAC-SHA256 链，
@@ -52,6 +51,3 @@ func GenerateChacha20Poly1305Key(b []byte) []byte {
 	copy(key[16:], t[:])
 	return key
 }
-
-// fnvNew32a 供请求头校验与测试使用。
-func fnvNew32a() hash.Hash32 { return fnv.New32a() }

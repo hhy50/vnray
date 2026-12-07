@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/shadowsocks"
 	"net/http"
@@ -42,9 +43,9 @@ func TestSSLink(t *testing.T) {
 
 func TestSSUserMethodAndShareLink(t *testing.T) {
 	s := newTestAdminService(t)
-	s.opts.Bindings = NewBindings(s.opts.Store.(store.Store))
-	s.opts.Plugins = plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(s.opts.Store.(store.Store), s.opts.Bindings.(*Bindings), nil, nil),
-		inbound.NewSSPlugin(s.opts.Store.(store.Store), s.opts.Bindings.(*Bindings), nil, nil))
+	s.opts.Bindings = access.NewBindings(s.opts.Store.(store.Store))
+	s.opts.Plugins = plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(s.opts.Store.(store.Store), s.opts.Bindings.(*access.Bindings), nil, nil),
+		inbound.NewSSPlugin(s.opts.Store.(store.Store), s.opts.Bindings.(*access.Bindings), nil, nil))
 	s.opts.PublicHost = "vpn.example.com"
 	p, err := s.opts.Plugins.Get("ss")
 	if err != nil {
@@ -64,18 +65,18 @@ func TestSSUserMethodAndShareLink(t *testing.T) {
 				t.Fatalf("save = %d: %s", w.Code, w.Body.String())
 			}
 			w, r = apiContext(http.MethodPut, "/admin/ops/api/users/limits?protocol=ss&key="+method+"-password",
-				map[string]any{"up_kbps": 12, "concurrency": 3, "log_level": "info"}, nil)
+				map[string]any{"up_kbps": 12, "log_level": "info"}, nil)
 			s.apiUserLimits(w, r)
 			if w.Code != http.StatusOK {
 				t.Fatalf("limits = %d: %s", w.Code, w.Body.String())
 			}
-			u, ok := NewBindings(s.opts.Store.(store.Store)).Lookup(context.Background(), store.ProtocolSS, method+"-password")
+			u, ok := access.NewBindings(s.opts.Store.(store.Store)).LookupUser(context.Background(), store.ProtocolSS, method+"-password")
 			if !ok || u.Config.SSMethod != method || u.Config.UpLimit != 12*1024 {
 				t.Fatalf("persisted config = %+v, found = %v", u.Config, ok)
 			}
 		})
 	}
-	if err := s.opts.Bindings.(*Bindings).PutUser(context.Background(), store.UserBinding{
+	if err := s.opts.Bindings.(*access.Bindings).SaveUser(context.Background(), store.UserBinding{
 		Protocol: store.ProtocolSS, Key: "legacy-password", Name: "旧用户", Client: "edge", Status: store.UserEnabled,
 	}); err != nil {
 		t.Fatal(err)

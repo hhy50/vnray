@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/ratelimit"
@@ -83,18 +84,6 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	remote := stream.RemoteAddr().String()
-	// 用户级并发：占一个并发位再建隧道，超限排队；会话关闭即中断等待。
-	if h.limits != nil && userKey != "" {
-		gate := h.limits.Gate(ratelimit.Identity(store.ProtocolVNV1, userKey))
-		if err := gate.AcquireContext(ctx); err != nil {
-			protocol.WriteReply(stream, protocol.ForwardResult,
-				protocol.Reply{OK: false, Reason: "user concurrency limit reached"})
-			log.Warn("forward: user concurrency limit",
-				"remote", remote, "client", clientName, "user_key", userKey, "err", err)
-			return
-		}
-		defer gate.Release()
-	}
 	addr, err := protocol.ReadAddress(frame.Body)
 	if err != nil {
 		_ = frame.CloseBody()
@@ -166,7 +155,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 	// 生效（桶是活的，泵拿的是指针）。
 	o := transport.ProxyOptions{Context: ctx}
 	if h.limits != nil && userKey != "" {
-		pair := h.limits.Pair(ratelimit.Identity(store.ProtocolVNV1, userKey))
+		pair := h.limits.Pair(identity.Identity{Protocol: string(store.ProtocolVNV1), Key: userKey})
 		o.UpLimit, o.DownLimit, o.Stats = pair.Up, pair.Down, pair.Stats
 	}
 	if h.traffic != nil {

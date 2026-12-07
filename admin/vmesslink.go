@@ -169,7 +169,7 @@ func (s *AdminService) v2rayPorts() (vmessPort, vlessPort int) {
 	}
 	for _, kv := range p.Status().Ports {
 		switch kv.Protocol {
-		case store.ProtocolVMess:
+		case store.ProtocolVMESS:
 			vmessPort = kv.Port
 		case store.ProtocolVLESS:
 			vlessPort = kv.Port

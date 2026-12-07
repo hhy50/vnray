@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/ratelimit"
 	"github.com/hhy50/vnray/internal/routine"
@@ -97,7 +98,7 @@ func (m *Meter) UserStats(p store.Protocol, key string) *stats.PumpStats {
 		return nil
 	}
 	if e == nil {
-		e = &entry{stats: m.limits.Pair(ratelimit.Identity(p, key)).Stats}
+		e = &entry{stats: m.limits.Pair(identity.Identity{Protocol: string(p), Key: key}).Stats}
 		m.users[k] = e
 	}
 	return e.stats
@@ -190,7 +191,7 @@ func (m *Meter) ForgetUser(p store.Protocol, key string) {
 	defer m.flushMu.Unlock()
 	m.mu.Lock()
 	delete(m.users, k)
-	m.limits.Forget(ratelimit.Identity(p, key))
+	m.limits.Forget(identity.Identity{Protocol: string(p), Key: key})
 	m.mu.Unlock()
 }
 

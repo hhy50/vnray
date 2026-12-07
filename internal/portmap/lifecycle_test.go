@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/ratelimit"
 	"github.com/hhy50/vnray/internal/store"
@@ -303,7 +304,13 @@ func TestLimitReloadKeepsAcceptedConfigImmutable(t *testing.T) {
 	if e.cfg.Config.UpLimit != 0 {
 		t.Fatal("listener snapshot mutated during reload")
 	}
-	if up, _ := limits.Limits(Identity(1)); up != 30 {
+	if up, _ := limitRates(limits, Identity(1)); up != 30 {
 		t.Fatalf("limit = %d, want 30", up)
 	}
+}
+
+// limitRates 读取某身份当前的上下行限速；生产代码只用 Pair，读口留在测试里。
+func limitRates(r *ratelimit.Registry, id identity.Identity) (up, down int64) {
+	p := r.Pair(id)
+	return p.Up.Rate(), p.Down.Rate()
 }

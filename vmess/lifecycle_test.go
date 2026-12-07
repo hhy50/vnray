@@ -17,7 +17,7 @@ func TestServerDrainWaitsForHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	entered, interrupted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	srv := NewServer(validator, func(_ identity.Identity, _ Target, _ string, conn *Conn) {
+	srv := NewServer(validator, func(_ identity.Identity, _ string, _ Target, _ string, conn *Conn) {
 		close(entered)
 		_, _ = io.Copy(io.Discard, conn)
 		close(interrupted)
@@ -79,7 +79,7 @@ func TestServerDoneAfterStoppedHandlerFinishes(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
-	srv := NewServer(validator, func(_ identity.Identity, _ Target, _ string, _ *Conn) {
+	srv := NewServer(validator, func(_ identity.Identity, _ string, _ Target, _ string, _ *Conn) {
 		close(entered)
 		<-release
 	})

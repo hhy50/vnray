@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/config"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/inbound"
 	"github.com/hhy50/vnray/internal/plugin"
+	"github.com/hhy50/vnray/internal/ratelimit"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/transport"
 	"github.com/hhy50/vnray/vmess"
@@ -39,7 +41,6 @@ func testStore(t *testing.T) store.Store {
 	return st
 }
 
-// uuidAPI 是测试要用的 v2ray 插件能力面（生产装配里由 core 通过接口断言使用）。
 type uuidAPI interface {
 	UUIDRoutes() []inbound.UUIDRoute
 	AccountLimits(proto store.Protocol, account string) (up, down int64)
@@ -47,12 +48,19 @@ type uuidAPI interface {
 
 // newTestPlugin 装配一个只依赖绑定表与插件状态库的 v2ray 插件（不监听端口），
 // 并复现 core 装配层的那条观察者：用户表变更推给对应协议的验证器。
-func newTestPlugin(t *testing.T) (uuidAPI, *admin.Bindings) {
+func newTestPlugin(t *testing.T) (uuidAPI, *access.Bindings) {
 	t.Helper()
 	st := testStore(t)
-	b := admin.NewBindings(st)
-	mgr := newTestManager(st, b, nil, nil)
-	b.Watch(func(c admin.UserChange) {
+	b := access.NewBindings(st)
+	limits := ratelimit.NewRegistry()
+	mgr := newTestManager(st, b, nil, limits)
+	b.Watch(func(c access.UserChange) {
+		id := identity.Identity{Protocol: string(c.Protocol), Key: c.Key}
+		if c.Deleted {
+			limits.Forget(id)
+		} else {
+			limits.Apply(id, c.Config.UpLimit, c.Config.DownLimit)
+		}
 		p, err := mgr.Get("v2ray")
 		if err != nil {
 			return
@@ -120,8 +128,8 @@ func TestUUIDUsersLiveInUserTable(t *testing.T) {
 		t.Fatalf("初始应有 0 条路由，实际 %d", n)
 	}
 
-	if err := b.PutUser(context.Background(), store.UserBinding{
-		Key: testUUID, Protocol: store.ProtocolVMess, Name: "alice-vmess",
+	if err := b.SaveUser(context.Background(), store.UserBinding{
+		Key: testUUID, Protocol: store.ProtocolVMESS, Name: "alice-vmess",
 		Status: store.UserEnabled, Client: "edge-1",
 		Config: store.UserConfig{UpLimit: 2 << 20, DownLimit: 512 << 10},
 	}); err != nil {
@@ -129,21 +137,21 @@ func TestUUIDUsersLiveInUserTable(t *testing.T) {
 	}
 	routes := p.UUIDRoutes()
 	if len(routes) != 1 || routes[0].UUID != testUUID || routes[0].Client != "edge-1" ||
-		routes[0].Protocol != store.ProtocolVMess {
+		routes[0].Protocol != store.ProtocolVMESS {
 		t.Fatalf("路由 = %+v", routes)
 	}
-	if up, down := p.AccountLimits(store.ProtocolVMess, testUUID); up != 2<<20 || down != 512<<10 {
+	if up, down := p.AccountLimits(store.ProtocolVMESS, testUUID); up != 2<<20 || down != 512<<10 {
 		t.Fatalf("限速 = %d/%d, want %d/%d", up, down, 2<<20, 512<<10)
 	}
 
 	// 删除后路由立刻消失。
-	if _, err := b.DeleteUser(context.Background(), store.ProtocolVMess, testUUID); err != nil {
+	if _, err := b.DeleteUser(context.Background(), store.ProtocolVMESS, testUUID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	if n := len(p.UUIDRoutes()); n != 0 {
 		t.Fatalf("删除后仍有 %d 条路由", n)
 	}
-	if up, _ := p.AccountLimits(store.ProtocolVMess, testUUID); up != 0 {
+	if up, _ := p.AccountLimits(store.ProtocolVMESS, testUUID); up != 0 {
 		t.Fatalf("删除后限速 = %d, want 0", up)
 	}
 }
@@ -152,8 +160,8 @@ func TestUUIDUsersLiveInUserTable(t *testing.T) {
 // vless 各有一条记录，删掉其中一条不影响另一条。
 func TestSameKeyCoexistsAcrossProtocols(t *testing.T) {
 	p, b := newTestPlugin(t)
-	for _, protocol := range []store.Protocol{store.ProtocolVMess, store.ProtocolVLESS} {
-		if err := b.PutUser(context.Background(), store.UserBinding{Key: testUUID, Protocol: protocol,
+	for _, protocol := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS} {
+		if err := b.SaveUser(context.Background(), store.UserBinding{Key: testUUID, Protocol: protocol,
 			Name: "alice-" + string(protocol), Status: store.UserEnabled, Client: "edge-1"}); err != nil {
 			t.Fatalf("put %s user: %v", protocol, err)
 		}
@@ -161,7 +169,7 @@ func TestSameKeyCoexistsAcrossProtocols(t *testing.T) {
 	if routes := p.UUIDRoutes(); len(routes) != 2 {
 		t.Fatalf("routes = %+v, want vmess 与 vless 各一条", routes)
 	}
-	if _, err := b.DeleteUser(context.Background(), store.ProtocolVMess, testUUID); err != nil {
+	if _, err := b.DeleteUser(context.Background(), store.ProtocolVMESS, testUUID); err != nil {
 		t.Fatalf("delete vmess user: %v", err)
 	}
 	routes := p.UUIDRoutes()
@@ -174,14 +182,14 @@ func TestSameKeyCoexistsAcrossProtocols(t *testing.T) {
 // 各协议同表但靠 protocol 严格区分。
 func TestNonUUIDProtocolsAreNotV2RayRoutes(t *testing.T) {
 	p, b := newTestPlugin(t)
-	if err := b.PutUser(context.Background(), store.UserBinding{
+	if err := b.SaveUser(context.Background(), store.UserBinding{
 		Key: testUUID, Protocol: store.ProtocolVNV1, Name: "alice-vn-v1",
 		Status: store.UserEnabled, Client: "edge-1",
 	}); err != nil {
 		t.Fatalf("put user: %v", err)
 	}
-	if err := b.PutUser(context.Background(), store.UserBinding{
-		Key: otherUUID, Protocol: store.ProtocolVMess, Name: "bob-vmess",
+	if err := b.SaveUser(context.Background(), store.UserBinding{
+		Key: otherUUID, Protocol: store.ProtocolVMESS, Name: "bob-vmess",
 		Status: store.UserEnabled, Client: "edge-2",
 	}); err != nil {
 		t.Fatalf("put user: %v", err)
@@ -199,26 +207,26 @@ func TestNonUUIDProtocolsAreNotV2RayRoutes(t *testing.T) {
 func TestRouteChangeKeepsConfig(t *testing.T) {
 	p, b := newTestPlugin(t)
 	cfg := store.UserConfig{UpLimit: 1 << 20, DownLimit: 1 << 20}
-	if err := b.PutUser(context.Background(), store.UserBinding{
-		Key: testUUID, Protocol: store.ProtocolVMess, Name: "alice-vmess",
+	if err := b.SaveUser(context.Background(), store.UserBinding{
+		Key: testUUID, Protocol: store.ProtocolVMESS, Name: "alice-vmess",
 		Status: store.UserEnabled, Client: "edge-1", Config: cfg,
 	}); err != nil {
 		t.Fatalf("put user: %v", err)
 	}
 	// 管理台改绑：读回原行、只换 client、原样写回 config。
-	cur, ok := b.LookupUser(context.Background(), store.ProtocolVMess, testUUID)
+	cur, ok := b.LookupUser(context.Background(), store.ProtocolVMESS, testUUID)
 	if !ok {
 		t.Fatal("lookup user failed")
 	}
 	cur.Client = "edge-9"
-	if err := b.PutUser(context.Background(), cur); err != nil {
+	if err := b.SaveUser(context.Background(), cur); err != nil {
 		t.Fatalf("rebind: %v", err)
 	}
 	routes := p.UUIDRoutes()
 	if len(routes) != 1 || routes[0].Client != "edge-9" {
 		t.Fatalf("改绑后路由 = %+v", routes)
 	}
-	if up, down := p.AccountLimits(store.ProtocolVMess, testUUID); up != 1<<20 || down != 1<<20 {
+	if up, down := p.AccountLimits(store.ProtocolVMESS, testUUID); up != 1<<20 || down != 1<<20 {
 		t.Fatalf("改绑后限速丢了: %d/%d", up, down)
 	}
 }
@@ -227,7 +235,7 @@ func TestRouteChangeKeepsConfig(t *testing.T) {
 // vn_plugin 里同步更新（下次启用与重启恢复都用它）。
 func TestSetPortsWhileStopped(t *testing.T) {
 	st := testStore(t)
-	b := admin.NewBindings(st)
+	b := access.NewBindings(st)
 	mgr := newTestManager(st, b, nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
@@ -238,7 +246,7 @@ func TestSetPortsWhileStopped(t *testing.T) {
 		t.Fatal("v2ray plugin should implement plugin.MultiPortSetter")
 	}
 	ctx := context.Background()
-	ports := map[store.Protocol]int{store.ProtocolVMess: 39117, store.ProtocolVLESS: 39118}
+	ports := map[store.Protocol]int{store.ProtocolVMESS: 39117, store.ProtocolVLESS: 39118}
 	if err := setter.SetPorts(ctx, ports); err != nil {
 		t.Fatalf("set ports: %v", err)
 	}
@@ -246,17 +254,17 @@ func TestSetPortsWhileStopped(t *testing.T) {
 	if got.Enabled {
 		t.Fatalf("status = %+v, want stopped", got)
 	}
-	if vmess, vless := portOf(got, store.ProtocolVMess), portOf(got, store.ProtocolVLESS); vmess != 39117 || vless != 39118 {
+	if vmess, vless := portOf(got, store.ProtocolVMESS), portOf(got, store.ProtocolVLESS); vmess != 39117 || vless != 39118 {
 		t.Fatalf("status ports = %d/%d, want 39117/39118", vmess, vless)
 	}
 	state, ok, err := st.GetPlugin(ctx, "v2ray")
 	if err != nil || !ok {
 		t.Fatalf("get plugin = (%+v, %v, %v), want found", state, ok, err)
 	}
-	if state.Config.Ports[store.ProtocolVMess] != 39117 || state.Config.Ports[store.ProtocolVLESS] != 39118 {
+	if state.Config.Ports[store.ProtocolVMESS] != 39117 || state.Config.Ports[store.ProtocolVLESS] != 39118 {
 		t.Fatalf("stored ports = %v, want 39117/39118", state.Config.Ports)
 	}
-	if err := setter.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMess: 0}); err == nil {
+	if err := setter.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMESS: 0}); err == nil {
 		t.Fatal("port 0 should be rejected")
 	}
 }
@@ -284,7 +292,7 @@ func (f *fakeTLSStore) SetVLESSTLS(_ context.Context, t config.VLESSTLS) error {
 func TestVlessTLSRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, admin.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
 	tlsStore := &fakeTLSStore{}
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
@@ -344,7 +352,7 @@ func TestVlessTLSRoundTrip(t *testing.T) {
 func TestVlessTLSDefaultsOn(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, admin.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
 	tlsStore := &fakeTLSStore{}
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
@@ -373,7 +381,7 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
 	tlsStore := &fakeTLSStore{}
-	mgr := newTestManager(st, admin.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
 	mgr.SetVLESSTLS(tlsStore)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
@@ -398,7 +406,7 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 		t.Fatalf("corrupt cert: %v", err)
 	}
 
-	restartedMgr := newTestManager(st, admin.NewBindings(st), nil, nil)
+	restartedMgr := newTestManager(st, access.NewBindings(st), nil, nil)
 	restartedMgr.SetVLESSTLS(tlsStore)
 	restarted, err := restartedMgr.Get("v2ray")
 	if err != nil {
@@ -419,18 +427,18 @@ func TestRestoreRenewsBrokenCert(t *testing.T) {
 func TestRestoreKeepsPortsWhileDisabled(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	mgr := newTestManager(st, admin.NewBindings(st), nil, nil)
+	mgr := newTestManager(st, access.NewBindings(st), nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {
 		t.Fatalf("get v2ray: %v", err)
 	}
-	ports := map[store.Protocol]int{store.ProtocolVMess: 39119, store.ProtocolVLESS: 39120}
+	ports := map[store.Protocol]int{store.ProtocolVMESS: 39119, store.ProtocolVLESS: 39120}
 	if err := p.(plugin.MultiPortSetter).SetPorts(ctx, ports); err != nil {
 		t.Fatalf("set ports: %v", err)
 	}
 
 	// 换一个 Manager 复用同一份存储，等价于进程重启。
-	restarted, err := newTestManager(st, admin.NewBindings(st), nil, nil).Get("v2ray")
+	restarted, err := newTestManager(st, access.NewBindings(st), nil, nil).Get("v2ray")
 	if err != nil {
 		t.Fatalf("get v2ray after restart: %v", err)
 	}
@@ -439,7 +447,7 @@ func TestRestoreKeepsPortsWhileDisabled(t *testing.T) {
 	if got.Enabled {
 		t.Fatalf("status after restore = %+v, want stopped", got)
 	}
-	if vmess, vless := portOf(got, store.ProtocolVMess), portOf(got, store.ProtocolVLESS); vmess != 39119 || vless != 39120 {
+	if vmess, vless := portOf(got, store.ProtocolVMESS), portOf(got, store.ProtocolVLESS); vmess != 39119 || vless != 39120 {
 		t.Fatalf("status ports after restore = %d/%d, want 39119/39120", vmess, vless)
 	}
 }
@@ -472,9 +480,9 @@ func vlessProbe(port int, raw [16]byte) ([]byte, error) {
 // 入站认证，停用后立刻被拒——不必等重启，重启后也不会被重新装回（uuidRoutes 只含启用用户）。
 func TestDisabledUserIsRejectedByInbound(t *testing.T) {
 	st := testStore(t)
-	b := admin.NewBindings(st)
+	b := access.NewBindings(st)
 	mgr := newTestManager(st, b, transport.NewSessionManager(), nil)
-	b.Watch(func(c admin.UserChange) {
+	b.Watch(func(c access.UserChange) {
 		p, err := mgr.Get("v2ray")
 		if err != nil {
 			return
@@ -505,7 +513,7 @@ func TestDisabledUserIsRejectedByInbound(t *testing.T) {
 	}
 	put := func(status store.UserStatus) {
 		t.Helper()
-		if err := b.PutUser(context.Background(), store.UserBinding{Key: testUUID, Protocol: store.ProtocolVLESS,
+		if err := b.SaveUser(context.Background(), store.UserBinding{Key: testUUID, Protocol: store.ProtocolVLESS,
 			Name: "alice-vless", Status: status, Client: "edge-1"}); err != nil {
 			t.Fatalf("put user: %v", err)
 		}
@@ -527,7 +535,7 @@ func TestDisabledUserIsRejectedByInbound(t *testing.T) {
 // 请求返回即取消——监听器不能绑在它上面，否则插件显示"运行中"但端口无人监听。
 func TestEnableSurvivesRequestContext(t *testing.T) {
 	st := testStore(t)
-	b := admin.NewBindings(st)
+	b := access.NewBindings(st)
 	mgr := newTestManager(st, b, nil, nil)
 	p, err := mgr.Get("v2ray")
 	if err != nil {

@@ -101,7 +101,6 @@ export interface User {
   enabled: boolean
   limit_up_kb: number
   limit_down_kb: number
-  concurrency: number
   log_level: string
   // 该用户使用的出站规则名；空表示按内置 default。
   rule: string

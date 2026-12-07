@@ -71,7 +71,7 @@ func (e *policyExit) snapshot() []protocol.TunnelRequest {
 
 func TestInboundUserRules(t *testing.T) {
 	const key = "b831381d-6324-4d53-ad4f-8cda48b30811"
-	for _, proto := range []store.Protocol{store.ProtocolVMess, store.ProtocolVLESS, store.ProtocolSS} {
+	for _, proto := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS, store.ProtocolSS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
 			users := access.NewBindings(st)
@@ -92,18 +92,18 @@ func TestInboundUserRules(t *testing.T) {
 					if tc.disabled {
 						status = store.UserDisabled
 					}
-					if err := users.PutUser(context.Background(), store.UserBinding{
+					if err := users.SaveUser(context.Background(), store.UserBinding{
 						Key: key, Protocol: proto, Name: "policy-user", Client: transport.LocalClientName,
 						Status: status, Config: store.UserConfig{Rule: tc.rule},
 					}); err != nil {
 						t.Fatal(err)
 					}
 					// 相同 key 在另一协议下使用不同规则，避免漏传协议后串用账号配置。
-					other := store.ProtocolVMess
+					other := store.ProtocolVMESS
 					if other == proto {
 						other = store.ProtocolVLESS
 					}
-					if err := users.PutUser(context.Background(), store.UserBinding{
+					if err := users.SaveUser(context.Background(), store.UserBinding{
 						Key: key, Protocol: other, Name: "other-protocol-user", Client: transport.LocalClientName,
 						Status: store.UserEnabled, Config: store.UserConfig{Rule: "deleted"},
 					}); err != nil {
@@ -130,7 +130,7 @@ func TestInboundUserRules(t *testing.T) {
 							p.SetTraffic(meter)
 							defer drainPlugin(t, p)
 							p.SetRules(rules)
-							p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key, Client: transport.LocalClientName}, tc.host, 443, network, conn)
+							p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key}, transport.LocalClientName, tc.host, 443, network, conn)
 						}
 						stats := meter.UserStats(proto, key)
 						if stats.Requests.Load() != 1 || stats.Streams.Load() != 0 || stats.TCP.Load() != 0 {
@@ -157,12 +157,12 @@ func TestInboundUserRules(t *testing.T) {
 
 func TestMuxUserRulesPerTarget(t *testing.T) {
 	const key = "b831381d-6324-4d53-ad4f-8cda48b30811"
-	for _, proto := range []store.Protocol{store.ProtocolVMess, store.ProtocolVLESS} {
+	for _, proto := range []store.Protocol{store.ProtocolVMESS, store.ProtocolVLESS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
 			users := access.NewBindings(st)
-			user := store.UserBinding{Key: key, Protocol: proto, Name: "mux-user", Status: store.UserEnabled, Client: transport.LocalClientName, Config: store.UserConfig{Rule: "office"}}
-			if err := users.PutUser(context.Background(), user); err != nil {
+			binding := store.UserBinding{Key: key, Protocol: proto, Name: "mux-user", Status: store.UserEnabled, Client: transport.LocalClientName, Config: store.UserConfig{Rule: "office"}}
+			if err := users.SaveUser(context.Background(), binding); err != nil {
 				t.Fatal(err)
 			}
 			exit := &policyExit{}
@@ -176,7 +176,7 @@ func TestMuxUserRulesPerTarget(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key, Client: transport.LocalClientName}, vmess.MuxCoolHost, vmess.MuxCoolPort, "tcp", conn)
+				p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key}, transport.LocalClientName, vmess.MuxCoolHost, vmess.MuxCoolPort, "tcp", conn)
 			}()
 			defer func() {
 				_ = peer.Close()
@@ -206,8 +206,8 @@ func TestMuxUserRulesPerTarget(t *testing.T) {
 			if len(requests) != 3 || !requests[0].Direct || !requests[1].Direct || requests[2].Direct || requests[1].Network != "udp" {
 				t.Fatalf("mux tunnel requests = %+v", requests)
 			}
-			user.Config.Rule = "deleted"
-			if err := users.PutUser(context.Background(), user); err != nil {
+			binding.Config.Rule = "deleted"
+			if err := users.SaveUser(context.Background(), binding); err != nil {
 				t.Fatal(err)
 			}
 			muxRuleRequest(t, peer, 6, mux.NetworkTCP, "blocked.example")
@@ -238,15 +238,20 @@ func muxRuleRequest(t *testing.T, conn net.Conn, id, network byte, host string) 
 }
 
 func TestUserPolicyUnavailable(t *testing.T) {
-	for _, tc := range []string{"canceled", "missing user", "missing user store"} {
-		t.Run(tc, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		active bool
+	}{
+		{name: "canceled", cancel: true, active: true},
+		{name: "inactive user", active: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			policy := userPolicy{users: access.NewBindings(seedTestStore(t)), rules: inboundTestRules(t), proto: store.ProtocolVLESS, key: "missing"}
-			if tc == "canceled" {
+			policy := userPolicy{rules: inboundTestRules(t), rule: "office", active: tc.active}
+			if tc.cancel {
 				cancel()
-			} else if tc == "missing user store" {
-				policy.users = nil
 			}
 			if direct, err := policy.check(ctx, "allowed.example"); direct || err == nil {
 				t.Fatalf("policy = (%v, %v), want denial", direct, err)

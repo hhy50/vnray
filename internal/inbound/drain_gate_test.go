@@ -89,7 +89,7 @@ func TestManagerDrainRejectsPreviouslyFetchedPlugin(t *testing.T) {
 				}
 			}
 			if setter, ok := previous.(plugin.MultiPortSetter); ok {
-				if err := setter.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMess: freePort(t)}); !errors.Is(err, plugin.ErrDraining) {
+				if err := setter.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMESS: freePort(t)}); !errors.Is(err, plugin.ErrDraining) {
 					t.Fatalf("set ports during manager drain: %v", err)
 				}
 			}

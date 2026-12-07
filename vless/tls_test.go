@@ -88,7 +88,7 @@ func TestServeTLS(t *testing.T) {
 		t.Fatalf("register uuid: %v", err)
 	}
 	payload := make(chan string, 1)
-	srv := vless.NewServer(validator, func(_ identity.Identity, target vless.Target, network string, conn net.Conn) {
+	srv := vless.NewServer(validator, func(_ identity.Identity, _ string, target vless.Target, network string, conn net.Conn) {
 		defer func() { _ = conn.Close() }()
 		if target.Host != "example.com" || target.Port != 80 || network != "tcp" {
 			payload <- "unexpected target"

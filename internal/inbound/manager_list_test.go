@@ -1,15 +1,14 @@
 package inbound_test
 
 import (
+	"github.com/hhy50/vnray/internal/access"
 	"reflect"
 	"testing"
-
-	"github.com/hhy50/vnray/admin"
 )
 
 func TestManagerListOrder(t *testing.T) {
 	st := testStore(t)
-	m := newTestManager(st, admin.NewBindings(st), nil, nil)
+	m := newTestManager(st, access.NewBindings(st), nil, nil)
 	want := []string{"sqlite-web", "ss", "v2ray", "vnray-user"}
 	for range 20 {
 		statuses := m.List()

@@ -23,34 +23,6 @@ const TunnelTimeout = 5 * time.Second
 // ErrTunnelRejected 表示出口侧没能建立隧道（拨号失败、被 ACL 拒绝等）。
 var ErrTunnelRejected = errors.New("tunnel rejected")
 
-// UserAccess 是一条 user_key 解析出的接入信息。
-type UserAccess struct {
-	// Client 是绑定的客户端名，用于选路。
-	Client string
-	// Name 是用户的管理台显示名，只用于日志。
-	Name string
-	// Active 为 false 表示用户已停用：认得出是谁，但不允许接入。
-	Active bool
-}
-
-// UserRegistry 把用户出示的 user_key 解析成接入信息。未注册或读库失败返回 false（握手即拒）；
-// 已停用的用户返回 ok=true 但 Active=false，让调用方能给出"已停用"而不是"未注册"的应答
-// （由 admin.Bindings 实现）。user_key 既是认证凭据也是选路依据。
-type UserRegistry interface {
-	UserFor(ctx context.Context, key string) (access UserAccess, ok bool)
-}
-
-// ClientRuntime 是握手与配置下发要用的客户端运行参数。三者同源同表，合并成一次读取，
-// 免得握手路径为每项各查一次库。
-type ClientRuntime struct {
-	// LogLevel 是服务端下发的日志级别，空串视为 info。
-	LogLevel string
-	// Concurrency 是该客户端的并发上限，0 表示不限。
-	Concurrency int
-	// Push 是随应答下发的分层配置快照。
-	Push protocol.PushConfig
-}
-
 // OpenTunnel 在会话上开一条隧道流：发 Tunnel 帧（目标在帧头）并等出口侧的 TunnelResult，
 // 成功后返回裸字节流，由调用方双向搬运并负责关闭。若配置了对本客户端的并发上限，
 // 超限时排队等待空位（会话关闭即中断）。

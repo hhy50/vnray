@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
+	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/store"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/dispatch"
@@ -22,16 +23,16 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	st := testStore(t)
-	b := admin.NewBindings(st)
-	if err := b.SetClient(context.Background(), admin.ClientBinding{ClientKey: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
+	b := access.NewBindings(st)
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
 		t.Fatal(err)
 	}
 	limits := ratelimit.NewRegistry()
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), b, limits)
-	svc.SetSessionConfig(b)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), b, limits)
+	svc.SetBindings(b)
 	initial := config.DefaultServiceSettings()
 	initial.Heartbeat.Enabled = false
 	initial.GlobalClient = config.GlobalClientSettings{
@@ -94,7 +95,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	}
 	c, updates := connect()
 	defer c.Close()
-	waitConfig(updates, b.PushConfig(context.Background(), "default:edge"))
+	waitConfig(updates, b.ClientRuntime(context.Background(), "default:edge").Push)
 	// 强制保存发生在认证应答与会话登记之间，验证补发可消除这个窗口。
 	select {
 	case <-authenticated:
@@ -123,7 +124,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 			t.Error("client Serve did not stop")
 		}
 	}()
-	waitConfig(updates, b.PushConfig(context.Background(), "default:edge"))
+	waitConfig(updates, b.ClientRuntime(context.Background(), "default:edge").Push)
 	next.GlobalClient.CustomHosts[0].IP = "192.168.60.10"
 	if sc.Current().GlobalClient.CustomHosts[0].IP != "192.168.60.9" {
 		t.Fatal("Apply retained caller slice")
@@ -131,7 +132,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	if err := sc.Apply(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
-	waitConfig(updates, b.PushConfig(context.Background(), "default:edge"))
+	waitConfig(updates, b.ClientRuntime(context.Background(), "default:edge").Push)
 	loaded := loadServiceSettings(ctx, st, &cfg)
 	if !reflect.DeepEqual(loaded.GlobalClient, next.GlobalClient) {
 		t.Fatalf("persisted config: %+v", loaded.GlobalClient)
@@ -139,7 +140,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	_ = c.Close()
 	reconnected, reconnectUpdates := connect()
 	defer reconnected.Close()
-	waitConfig(reconnectUpdates, b.PushConfig(context.Background(), "default:edge"))
+	waitConfig(reconnectUpdates, b.ClientRuntime(context.Background(), "default:edge").Push)
 	reconnectDone := make(chan error, 1)
 	go func() { reconnectDone <- reconnected.Serve() }()
 	defer func() {
@@ -157,7 +158,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	if err := sc.Apply(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
-	waitConfig(reconnectUpdates, protocol.PushConfig{ClientConfig: b.ClientPushConfig(context.Background(), "default:edge")})
+	waitConfig(reconnectUpdates, protocol.PushConfig{ClientConfig: b.ClientRuntime(context.Background(), "default:edge").Push.ClientConfig})
 	if loaded := loadServiceSettings(ctx, st, &cfg); len(loaded.GlobalClient.CustomHosts) != 0 || len(loaded.GlobalClient.IPMaps) != 0 {
 		t.Fatalf("clear did not persist: %+v", loaded.GlobalClient)
 	}
@@ -170,16 +171,16 @@ func TestClientResolvesPushedLayers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	st := testStore(t)
-	b := admin.NewBindings(st)
-	if err := b.SetClient(context.Background(), admin.ClientBinding{ClientKey: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.9"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
+	b := access.NewBindings(st)
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.9"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
 		t.Fatal(err)
 	}
 	limits := ratelimit.NewRegistry()
 	cfg := config.DefaultServer()
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Server.Auth.Key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
-	svc := NewConnectorService(&cfg, transport.NewSessionManager(), b, limits)
-	svc.SetSessionConfig(b)
+	svc := NewConnectorServiceWith(&cfg, transport.NewSessionManager(), b, limits)
+	svc.SetBindings(b)
 	initial := config.DefaultServiceSettings()
 	initial.Heartbeat.Enabled = false
 	initial.GlobalClient = config.GlobalClientSettings{
@@ -278,7 +279,7 @@ func TestClientResolvesPushedLayers(t *testing.T) {
 	}
 
 	// 清空独立层后同名规则回落到全局层，全局规则保持热更新后的值。
-	if err := b.SetClient(context.Background(), admin.ClientBinding{ClientKey: "default:edge"}); err != nil {
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge"}); err != nil {
 		t.Fatal(err)
 	}
 	pushed := false

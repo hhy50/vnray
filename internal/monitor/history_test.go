@@ -285,7 +285,8 @@ func TestHistoryDiskHelper(t *testing.T) {
 		offsets[i] = time.Duration(i) * 2 * time.Second
 	}
 	if action == "partitions" || action == "partition-read" {
-		offsets = []time.Duration{0, 10 * time.Minute, 20 * time.Minute, 30 * time.Minute, 30*time.Minute + historyTimestampResolution, 30*time.Minute + 2*historyTimestampResolution, 40 * time.Minute}
+		step := historyPartitionDuration
+		offsets = []time.Duration{0, step, 2 * step, 3 * step, 3*step + historyTimestampResolution, 3*step + 2*historyTimestampResolution, 4 * step}
 	}
 	if action != "read" && action != "partition-read" && action != "crash-read" {
 		for i, offset := range offsets {

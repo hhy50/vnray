@@ -68,7 +68,7 @@ func (s *sqlStore) SetUser(ctx context.Context, b UserBinding) error {
 	// ID 交给自增主键；覆盖时 id/created_at 不在 DoUpdates 里，库中原值保留。
 	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "protocol"}, {Name: "user_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "status", "client", "config", "server_config", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "status", "client", "config", "updated_at"}),
 	}).Create(&b).Error; err != nil {
 		return fmt.Errorf("store: set user binding: %w", err)
 	}
@@ -192,7 +192,7 @@ func (s *sqlStore) SetAuthKey(ctx context.Context, k AuthKey) error {
 		k.CreatedAt = now
 	}
 	k.UpdatedAt = now
-	m := authKeyModel{Key: k.Key, Scope: k.Scope, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt}
+	m := AuthKeyModel{Key: k.Key, Scope: k.Scope, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt}
 	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "auth_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"scope", "updated_at"}),
@@ -203,7 +203,7 @@ func (s *sqlStore) SetAuthKey(ctx context.Context, k AuthKey) error {
 }
 
 func (s *sqlStore) GetAuthKey(ctx context.Context, key string) (AuthKey, bool, error) {
-	var m authKeyModel
+	var m AuthKeyModel
 	err := s.db.WithContext(ctx).Where("auth_key = ?", key).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return AuthKey{}, false, nil
@@ -215,7 +215,7 @@ func (s *sqlStore) GetAuthKey(ctx context.Context, key string) (AuthKey, bool, e
 }
 
 func (s *sqlStore) DeleteAuthKey(ctx context.Context, key string) (bool, error) {
-	res := s.db.WithContext(ctx).Where("auth_key = ?", key).Delete(&authKeyModel{})
+	res := s.db.WithContext(ctx).Where("auth_key = ?", key).Delete(&AuthKeyModel{})
 	if res.Error != nil {
 		return false, fmt.Errorf("store: delete auth key: %w", res.Error)
 	}
@@ -223,7 +223,7 @@ func (s *sqlStore) DeleteAuthKey(ctx context.Context, key string) (bool, error) 
 }
 
 func (s *sqlStore) ListAuthKeys(ctx context.Context) ([]AuthKey, error) {
-	var models []authKeyModel
+	var models []AuthKeyModel
 	if err := s.db.WithContext(ctx).Order("auth_key").Find(&models).Error; err != nil {
 		return nil, fmt.Errorf("store: list auth keys: %w", err)
 	}
@@ -331,15 +331,15 @@ func (s *sqlStore) AddClientTraffic(ctx context.Context, key string, up, down in
 	if up == 0 && down == 0 {
 		return nil
 	}
-	return s.addTraffic(ctx, &clientTrafficModel{}, "client_key = ?", []any{key}, up, down, func() error {
-		return s.db.WithContext(ctx).Create(&clientTrafficModel{
+	return s.addTraffic(ctx, &ClientTrafficModel{}, "client_key = ?", []any{key}, up, down, func() error {
+		return s.db.WithContext(ctx).Create(&ClientTrafficModel{
 			Key: key, Up: up, Down: down, UpdatedAt: time.Now(),
 		}).Error
 	})
 }
 
 func (s *sqlStore) ListClientTraffic(ctx context.Context) ([]ClientTraffic, error) {
-	var rows []clientTrafficModel
+	var rows []ClientTrafficModel
 	if err := s.db.WithContext(ctx).Order("client_key").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("store: list client traffic: %w", err)
 	}
@@ -351,7 +351,7 @@ func (s *sqlStore) ListClientTraffic(ctx context.Context) ([]ClientTraffic, erro
 }
 
 func (s *sqlStore) DeleteClientTraffic(ctx context.Context, key string) (bool, error) {
-	res := s.db.WithContext(ctx).Where("client_key = ?", key).Delete(&clientTrafficModel{})
+	res := s.db.WithContext(ctx).Where("client_key = ?", key).Delete(&ClientTrafficModel{})
 	if res.Error != nil {
 		return false, fmt.Errorf("store: delete client traffic: %w", res.Error)
 	}

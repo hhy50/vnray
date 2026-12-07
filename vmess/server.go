@@ -17,6 +17,7 @@ import (
 	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/routine"
+	"github.com/hhy50/vnray/internal/store"
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
@@ -56,7 +57,10 @@ func (c *Conn) Close() error {
 
 // Handler 处理解码完成的 VMess 连接；id 为认证通过的身份（uuid + 路由出口），
 // network 是隧道数据类型（"tcp"/"udp"）。Handler 返回后连接关闭。
-type Handler func(id identity.Identity, target Target, network string, conn *Conn)
+// Handler 处理解码完成的 VMess 连接：id 为认证通过的身份，client 是该 uuid 绑定的
+// 路由出口；network 是隧道数据类型（"tcp"/"udp"）；conn 在响应头写出之后交付，
+// Read/Write 即明文载荷通道。
+type Handler func(id identity.Identity, client string, target Target, network string, conn *Conn)
 
 // Server 是 VMess 入站服务：持有账号验证器与连接处理器，驱动每条连接的一生。
 type Server struct {
@@ -224,7 +228,7 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	logging.Debugf("vmess: request accepted, user=%s, client=%s, target=%s, network=%s",
 		u.uuid, u.client, req.Target, network)
-	s.handler(identity.Identity{Key: u.uuid, Client: u.client}, req.Target, network, vconn)
+	s.handler(identity.Identity{Key: u.uuid, Protocol: string(store.ProtocolVMESS)}, u.client, req.Target, network, vconn)
 }
 
 // noOpAuth 是安全级别为 none 时的直通认证器。

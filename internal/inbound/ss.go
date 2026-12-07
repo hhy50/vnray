@@ -1,7 +1,7 @@
 package inbound
 
 // ss 插件：Shadowsocks AEAD TCP 入站 + 密码 → 客户端 路由。
-// 密码路由与其限速配置存于 vn_user_bindings 表（protocol = ss），经注入的 UserStore 读写；
+// 密码路由与其限速配置存于 vn_user_bindings 表（protocol = ss），经注入的 access.Bindings 读取；
 // 插件自身的启停状态、监听端口与默认加密方法留在 vn_plugin 表。
 
 import (
@@ -11,7 +11,9 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/identity"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/protocol"
@@ -40,7 +42,7 @@ type SSPlugin struct {
 	runtime   plugin.Runtime
 	run       *plugin.InboundRun
 	store     store.Store
-	users     UserStore
+	bindings  *access.Bindings
 	rules     RuleEvaluator
 	exits     transport.ExitResolver
 	limits    *ratelimit.Registry
@@ -62,12 +64,12 @@ func (p *SSPlugin) SetRules(rules RuleEvaluator) { p.rules = rules }
 func (p *SSPlugin) BindDrainGate(g *plugin.DrainGate) { p.runtime.BindDrainGate(g) }
 
 // NewSSPlugin 创建由装配层注入依赖的 Shadowsocks 插件。
-func NewSSPlugin(st store.Store, users UserStore, exits transport.ExitResolver, limits *ratelimit.Registry) *SSPlugin {
+func NewSSPlugin(st store.Store, bindings *access.Bindings, exits transport.ExitResolver, limits *ratelimit.Registry) *SSPlugin {
 	method, _ := shadowsocks.ParseMethod(DefaultSSMethod)
 	return &SSPlugin{
 		store:     st,
 		runtime:   plugin.NewRuntime(),
-		users:     users,
+		bindings:  bindings,
 		exits:     exits,
 		limits:    limits,
 		validator: shadowsocks.NewValidator(method),
@@ -101,7 +103,7 @@ func (p *SSPlugin) SyncUser(proto store.Protocol, key, client string, status sto
 		return
 	}
 	method := p.method
-	if u, ok := p.users.LookupUser(p.runtime.Context(), proto, key); ok && u.Config.SSMethod != "" {
+	if u, ok := p.bindings.LookupUser(p.runtime.Context(), proto, key); ok && u.Config.SSMethod != "" {
 		method = u.Config.SSMethod
 	}
 	if err := p.validator.AddWithMethod(key, client, method); err != nil {
@@ -290,10 +292,10 @@ func (p *SSPlugin) stop() {
 // ssRoutes 返回当前全部启用中的密码 → 客户端 路由（从用户表读取）。停用的用户不是路由，
 // 这里就不列出——它同时决定了重启后验证器的灌入范围。
 func (p *SSPlugin) ssRoutes(ctx context.Context, defaultMethod string) ([]SSRoute, error) {
-	if p.users == nil {
+	if p.bindings == nil {
 		return nil, nil
 	}
-	all, err := p.users.ListUsers(ctx)
+	all, err := p.bindings.ListUsers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ss: list users: %w", err)
 	}
@@ -317,23 +319,16 @@ func (p *SSPlugin) SSRoutes() ([]SSRoute, error) {
 	return p.ssRoutes(p.runtime.Context(), p.method)
 }
 
-// AccountLimits 返回 ss 账号当前的上下行限速（字节/秒；0 = 不限速）。
-func (p *SSPlugin) AccountLimits(account string) (up, down int64) {
-	u, ok := p.users.LookupUser(p.runtime.Context(), store.ProtocolSS, account)
-	if !ok {
-		return 0, 0
-	}
-	return u.Config.UpLimit, u.Config.DownLimit
-}
-
 // handle 把解码完成的 Shadowsocks 连接经绑定客户端的隧道送达目标。
 func (p *SSPlugin) handle(ctx context.Context, password, client string, target shadowsocks.Target, conn *shadowsocks.Conn) {
+	u := resolveAccount(p.bindings, ctx, store.ProtocolSS, password, client)
+
 	stats := p.traffic.UserStats(store.ProtocolSS, password)
 	defer stats.OpenTCP().CloseTCP()
 	defer stats.OpenStream().CloseStream()
 	stats.Request()
-	log := p.userLog(password)
-	policy := userPolicy{users: p.users, rules: p.rules, proto: store.ProtocolSS, key: password}
+	log := userLog(u, shadowsocks.MaskPassword(password))
+	policy := userPolicy{rules: p.rules, rule: u.Config.Rule, active: u.Status == store.UserEnabled}
 	direct, err := policy.check(ctx, target.Host)
 	if err != nil {
 		log.Info("ss: destination denied", "client", client, "target", target.String(), "err", err)
@@ -352,17 +347,6 @@ func (p *SSPlugin) handle(ctx context.Context, password, client string, target s
 		_ = conn.Close()
 		return
 	}
-
-	// 用户级并发：占一个并发位再建隧道，超限排队。
-	if p.limits != nil {
-		gate := p.limits.Gate(ratelimit.Identity(store.ProtocolSS, password))
-		if err := acquireUserGate(ctx, gate); err != nil {
-			log.Warn("ss: user concurrency limit reached", "client", client, "target", target.String(), "err", err)
-			_ = conn.Close()
-			return
-		}
-		defer gate.Release()
-	}
 	tunnel, err := transport.OpenTunnel(ctx, exit,
 		dispatch.Destination{Host: target.Host, Port: target.Port},
 		protocol.TunnelRequest{Origin: "ss", Direct: direct})
@@ -377,7 +361,7 @@ func (p *SSPlugin) handle(ctx context.Context, password, client string, target s
 	// 下行限隧道 reader（客户端送多快）；字节按密码与 client 两个维度各记一份。
 	o := transport.ProxyOptions{Context: ctx}
 	if p.limits != nil {
-		pair := p.limits.Pair(ratelimit.Identity(store.ProtocolSS, password))
+		pair := p.limits.Pair(identity.Identity{Protocol: string(store.ProtocolSS), Key: password})
 		o.UpLimit, o.DownLimit, o.Stats = pair.Up, pair.Down, pair.Stats
 	}
 	if p.traffic != nil {
@@ -388,21 +372,4 @@ func (p *SSPlugin) handle(ctx context.Context, password, client string, target s
 	_ = conn.Close()
 	_ = tunnel.Close()
 	log.Info("ss: tunnel closed", "client", client, "target", target.String())
-}
-
-// userLog 返回该 ss 账号的会话日志器：级别取用户配置里的 log_level（默认 info），
-// user 字段用掩码后的密码，另带上管理台显示名——隧道日志不再逐处重复传 user。
-func (p *SSPlugin) userLog(password string) *logging.Scoped {
-	level, name := "", ""
-	if p.users != nil {
-		if u, ok := p.users.LookupUser(p.runtime.Context(), store.ProtocolSS, password); ok {
-			level = u.Config.LogLevel
-			name = u.Name
-		}
-	}
-	attrs := []any{"user", shadowsocks.MaskPassword(password)}
-	if name != "" {
-		attrs = append(attrs, "name", name)
-	}
-	return logging.NewScoped(level, attrs...)
 }

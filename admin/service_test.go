@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/hhy50/vnray/internal/access"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,7 +92,7 @@ func TestPortsFromParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("portsFromParams: %v", err)
 	}
-	if ports[store.ProtocolVMess] != 11120 || ports[store.ProtocolVLESS] != 11121 {
+	if ports[store.ProtocolVMESS] != 11120 || ports[store.ProtocolVLESS] != 11121 {
 		t.Fatalf("ports = %v, want vmess=11120 vless=11121", ports)
 	}
 
@@ -255,11 +256,10 @@ func TestClientConfigLogLevel(t *testing.T) {
 }
 
 func TestUserLimitsAPIRejectsInvalidInput(t *testing.T) {
-	service := &AdminService{opts: AdminOptions{Bindings: &Bindings{}}}
+	service := &AdminService{opts: AdminOptions{Bindings: &access.Bindings{}}}
 	for _, body := range []apiUserLimitsIn{
 		{UpKB: -1},
 		{DownKB: -1},
-		{Concurrency: -1},
 		{LogLevel: "verbose"},
 	} {
 		w, r := apiContext(http.MethodPut, "/admin/ops/api/users/limits?protocol=vn-v1&key=alice", body, nil)

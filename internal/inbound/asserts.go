@@ -1,20 +1,8 @@
 package inbound
 
 import (
-	"context"
-	"time"
-
-	"github.com/hhy50/vnray/internal/concurrency"
 	"github.com/hhy50/vnray/internal/plugin"
 )
-
-const userQueueTimeout = 5 * time.Second
-
-func acquireUserGate(ctx context.Context, gate *concurrency.Gate) error {
-	queueCtx, cancel := context.WithTimeout(ctx, userQueueTimeout)
-	defer cancel()
-	return gate.AcquireContext(queueCtx)
-}
 
 var (
 	_ plugin.UserSyncer            = (*V2RayPlugin)(nil)

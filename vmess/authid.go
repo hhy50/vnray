@@ -56,22 +56,6 @@ func authPlainTime(plain *[16]byte, now time.Time) (time.Time, bool) {
 	return at, true
 }
 
-// decodeAuthID 解密并校验 AuthID：返回内嵌时间戳。每次调用重做 KDF 派生与
-// AES key schedule，只供测试与参考；认证热路径走 Validator.Match（块已预计算）。
-func decodeAuthID(cmdKey []byte, id authID) (time.Time, error) {
-	block, err := aes.NewCipher(KDF16(cmdKey, KDFSaltConstAuthIDEncryptionKey))
-	if err != nil {
-		return time.Time{}, err
-	}
-	var plain authID
-	block.Decrypt(plain[:], id[:])
-	at, ok := authPlainTime((*[16]byte)(&plain), time.Now())
-	if !ok {
-		return time.Time{}, errAuthIDInvalidTime
-	}
-	return at, nil
-}
-
 // replayFilter 阻断同一 AuthID 在重放窗口内的重复出现。
 type replayFilter struct {
 	seen   sync.Map

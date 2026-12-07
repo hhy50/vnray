@@ -14,6 +14,7 @@ import (
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/secure"
+	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/tcp"
 	"github.com/hhy50/vnray/internal/transport"
 )
@@ -47,9 +48,9 @@ func (s *ConnectorService) Handshake(session tcp.Session) (tcp.SessionInfo, erro
 	s.saveClientReport(ctx, client, info)
 	clientKey := info.ClientKey()
 	// 日志级别、并发上限与下发快照一次读出：握手路径上少两次点查。
-	var runtime transport.ClientRuntime
-	if s.sessionCfg != nil {
-		runtime = s.sessionCfg.ClientRuntime(ctx, clientKey)
+	var runtime store.ClientRuntime
+	if s.bindings != nil {
+		runtime = s.bindings.ClientRuntime(ctx, clientKey)
 		client.SetClientConcurrency(runtime.Concurrency)
 	}
 	if err := client.SendConfigReportResult(stream, func() protocol.PushConfig { return runtime.Push }); err != nil {
@@ -124,17 +125,17 @@ func (s *ConnectorService) readClientReport(ctx context.Context, session tcp.Ses
 
 // configSnapshot 返回该客户端当前应下发的分层配置快照。
 func (s *ConnectorService) configSnapshot(ctx context.Context, name string) protocol.PushConfig {
-	if s.sessionCfg == nil {
+	if s.bindings == nil {
 		return protocol.PushConfig{}
 	}
-	return s.sessionCfg.ClientRuntime(ctx, name).Push
+	return s.bindings.ClientRuntime(ctx, name).Push
 }
 
 func (s *ConnectorService) saveClientReport(ctx context.Context, client *transport.Session, info protocol.ClientInfo) {
 	client.UpdateInfo(info)
-	if s.sessionCfg != nil {
+	if s.bindings != nil {
 		if reported, err := json.Marshal(info); err == nil {
-			if err := s.sessionCfg.SaveClientReportedConfig(ctx, info.ClientKey(), string(reported)); err != nil {
+			if err := s.bindings.SaveClientReportedConfig(ctx, info.ClientKey(), string(reported)); err != nil {
 				logging.Warn("core: save reported client config failed", "client", info.ClientKey(), "err", err)
 			}
 		}
@@ -164,7 +165,7 @@ func (s *ConnectorService) handleClientReport(info *tcp.SessionInfo, stream tcp.
 		_ = info.Session.Close()
 		return err
 	}
-	client := clientOf(info)
+	client := transport.ClientOf(info)
 	s.saveClientReport(ctx, client, reported)
 	return client.SendConfigReportResult(stream, func() protocol.PushConfig { return s.configSnapshot(ctx, info.Name) })
 }
@@ -172,8 +173,8 @@ func (s *ConnectorService) handleClientReport(info *tcp.SessionInfo, stream tcp.
 // verifyKey 校验客户端认证。密钥表已配置（管理台可管）时按范围 key 判定：客户端名
 // 落在某条记录的范围里且密钥相等才放行；表为空时回退配置文件的随机密钥，无密钥则拒绝。
 func (s *ConnectorService) verifyKey(ctx context.Context, clientName, key string) error {
-	if s.sessionCfg != nil {
-		configured, ok := s.sessionCfg.MatchClientAuthKey(ctx, clientName, key)
+	if s.bindings != nil {
+		configured, ok := s.bindings.MatchClientAuthKey(ctx, clientName, key)
 		if configured {
 			if !ok {
 				return errKeyMismatch

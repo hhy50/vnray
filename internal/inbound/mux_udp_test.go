@@ -107,12 +107,12 @@ func (e *xudpEchoExit) snapshot() []xudpTunnelRequest {
 }
 
 func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
-	for _, proto := range []store.Protocol{store.ProtocolVLESS, store.ProtocolVMess} {
+	for _, proto := range []store.Protocol{store.ProtocolVLESS, store.ProtocolVMESS} {
 		t.Run(string(proto), func(t *testing.T) {
 			st := seedTestStore(t)
 			users := access.NewBindings(st)
 			user := store.UserBinding{Key: "xudp-user", Protocol: proto, Name: "xudp", Status: store.UserEnabled, Client: transport.LocalClientName, Config: store.UserConfig{Rule: "office"}}
-			if err := users.PutUser(context.Background(), user); err != nil {
+			if err := users.SaveUser(context.Background(), user); err != nil {
 				t.Fatal(err)
 			}
 			exit := &xudpEchoExit{}
@@ -130,7 +130,7 @@ func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
 				t.Fatalf("target routing = %+v", requests)
 			}
 			user.Config.Rule = "deleted"
-			if err := users.PutUser(context.Background(), user); err != nil {
+			if err := users.SaveUser(context.Background(), user); err != nil {
 				t.Fatal(err)
 			}
 			writeXUDPTestFrame(t, conn, 1, mux.StatusKeep, mux.NetworkUDP, "10.1.2.3", []byte("pass"))
@@ -142,7 +142,7 @@ func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
 			writeXUDPTestFrame(t, conn, 1, mux.StatusKeep, mux.NetworkUDP, "blocked.example", []byte("initially-pass"))
 			readXUDPTestFrame(t, conn, 1, "blocked.example", []byte("initially-pass"))
 			user.Config.Rule = "office"
-			if err := users.PutUser(context.Background(), user); err != nil {
+			if err := users.SaveUser(context.Background(), user); err != nil {
 				t.Fatal(err)
 			}
 			writeXUDPTestFrame(t, conn, 1, mux.StatusKeep, mux.NetworkUDP, "blocked.example", []byte("denied"))
@@ -168,7 +168,7 @@ func TestMuxUDPPerPacketRulesAndTargets(t *testing.T) {
 func TestMuxUDPTargetLimit(t *testing.T) {
 	st := seedTestStore(t)
 	users := access.NewBindings(st)
-	if err := users.PutUser(context.Background(), store.UserBinding{
+	if err := users.SaveUser(context.Background(), store.UserBinding{
 		Key: "xudp-user", Protocol: store.ProtocolVLESS, Name: "xudp", Status: store.UserEnabled, Client: transport.LocalClientName,
 	}); err != nil {
 		t.Fatal(err)
@@ -249,16 +249,16 @@ func TestMuxUDPDisconnectCancelsTunnelOpen(t *testing.T) {
 	}
 }
 
-func startXUDPRuleTest(t *testing.T, proto store.Protocol, users UserStore, exit *xudpEchoExit, key string) net.Conn {
+func startXUDPRuleTest(t *testing.T, proto store.Protocol, source *access.Bindings, exit *xudpEchoExit, key string) net.Conn {
 	t.Helper()
 	conn, peer := net.Pipe()
 	_ = peer.SetDeadline(time.Now().Add(5 * time.Second))
-	p := NewV2RayPlugin(seedTestStore(t), users, &stubExitResolver{local: exit}, nil)
+	p := NewV2RayPlugin(seedTestStore(t), source, &stubExitResolver{local: exit}, nil)
 	p.SetRules(inboundTestRules(t))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key, Client: transport.LocalClientName}, vmess.MuxCoolHost, 0, "tcp", conn)
+		p.serveConn(p.runtime.Context(), proto, identity.Identity{Key: key}, transport.LocalClientName, vmess.MuxCoolHost, 0, "tcp", conn)
 	}()
 	t.Cleanup(func() {
 		_ = peer.Close()

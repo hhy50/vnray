@@ -38,11 +38,11 @@ func TestPluginRetiresStoppedGenerations(t *testing.T) {
 				v := NewV2RayPlugin(st, nil, nil, nil)
 				p, want = v, 2
 				params = map[string]string{"vmess_port": strconv.Itoa(freePort(t)), "vless_port": strconv.Itoa(freePort(t)), "vless_tls": "off"}
-				current = func() <-chan struct{} { return v.inbound(store.ProtocolVMess).run.Done() }
+				current = func() <-chan struct{} { return v.inbound(store.ProtocolVMESS).run.Done() }
 				pending = func() []<-chan struct{} {
-					return []<-chan struct{}{v.inbound(store.ProtocolVMess).run.Done(), v.inbound(store.ProtocolVLESS).run.Done()}
+					return []<-chan struct{}{v.inbound(store.ProtocolVMESS).run.Done(), v.inbound(store.ProtocolVLESS).run.Done()}
 				}
-				setPort = func(port int) error { return v.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMess: port}) }
+				setPort = func(port int) error { return v.SetPorts(ctx, map[store.Protocol]int{store.ProtocolVMESS: port}) }
 			case "ss":
 				v := NewSSPlugin(st, nil, nil, nil)
 				p = v

@@ -47,20 +47,19 @@ func TestUpdateUserKeepsConcurrentFieldEdits(t *testing.T) {
 	}
 	b := NewBindings(st)
 
-	edits := []func(*Binding){
-		func(u *Binding) { u.Config.UpLimit = 1 << 20 },
-		func(u *Binding) { u.Config.DownLimit = 2 << 20 },
-		func(u *Binding) { u.Config.Concurrency = 7 },
-		func(u *Binding) { u.Config.LogLevel = "debug" },
-		func(u *Binding) { u.Config.Rule = "office" },
-		func(u *Binding) { u.Client = "edge-2" },
+	edits := []func(*store.UserBinding){
+		func(u *store.UserBinding) { u.Config.UpLimit = 1 << 20 },
+		func(u *store.UserBinding) { u.Config.DownLimit = 2 << 20 },
+		func(u *store.UserBinding) { u.Config.LogLevel = "debug" },
+		func(u *store.UserBinding) { u.Config.Rule = "office" },
+		func(u *store.UserBinding) { u.Client = "edge-2" },
 	}
 	var wg sync.WaitGroup
 	for _, edit := range edits {
 		wg.Add(1)
-		go func(edit func(*Binding)) {
+		go func(edit func(*store.UserBinding)) {
 			defer wg.Done()
-			if _, err := b.UpdateUser(context.Background(), store.ProtocolVNV1, "alice", func(u *Binding) error {
+			if _, err := b.UpdateUser(context.Background(), store.ProtocolVNV1, "alice", func(u *store.UserBinding) error {
 				edit(u)
 				return nil
 			}); err != nil {
@@ -70,12 +69,12 @@ func TestUpdateUserKeepsConcurrentFieldEdits(t *testing.T) {
 	}
 	wg.Wait()
 
-	got, ok := b.Lookup(context.Background(), store.ProtocolVNV1, "alice")
+	got, ok := b.LookupUser(context.Background(), store.ProtocolVNV1, "alice")
 	if !ok {
 		t.Fatal("binding gone")
 	}
 	cfg := got.Config
-	if cfg.UpLimit != 1<<20 || cfg.DownLimit != 2<<20 || cfg.Concurrency != 7 ||
+	if cfg.UpLimit != 1<<20 || cfg.DownLimit != 2<<20 ||
 		cfg.LogLevel != "debug" || cfg.Rule != "office" || got.Client != "edge-2" {
 		t.Fatalf("concurrent edits lost: %+v client=%s", cfg, got.Client)
 	}
@@ -90,7 +89,7 @@ func TestUpdateUserRejectsMutateError(t *testing.T) {
 	}
 	b := NewBindings(st)
 	want := fmt.Errorf("nope")
-	if _, err := b.UpdateUser(context.Background(), store.ProtocolSS, "bob", func(*Binding) error { return want }); err != want {
+	if _, err := b.UpdateUser(context.Background(), store.ProtocolSS, "bob", func(*store.UserBinding) error { return want }); err != want {
 		t.Fatalf("want mutate error, got %v", err)
 	}
 	if st.row.Name != "Bob" {

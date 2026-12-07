@@ -7,16 +7,19 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/acl"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/core"
 	"github.com/hhy50/vnray/internal/dispatch"
 	"github.com/hhy50/vnray/internal/protocol"
+	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/tcp"
 	"github.com/hhy50/vnray/internal/transport"
 )
@@ -28,13 +31,25 @@ const (
 	tunnelHold     = 6 * time.Second
 )
 
-// testRegistry 是测试用的 user_key → 接入信息 注册表（实现 transport.UserRegistry）。
-// 表里的用户一律视为启用。
-type testRegistry map[string]string
-
-func (r testRegistry) UserFor(_ context.Context, key string) (transport.UserAccess, bool) {
-	client, ok := r[key]
-	return transport.UserAccess{Client: client, Name: key, Active: true}, ok
+// newUserBindings 按 user_key → 客户端 建一份启用中的用户绑定表：数据面测试与生产
+// 一样直接读 access.Bindings，不再为测试单独维护一个用户源实现。
+func newUserBindings(t *testing.T, users map[string]string) *access.Bindings {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	b := access.NewBindings(st)
+	for key, client := range users {
+		u := store.UserBinding{Protocol: store.ProtocolVNV1, Key: key, Name: key,
+			Client: client, Status: store.UserEnabled}
+		if err := b.SaveUser(ctx, u); err != nil {
+			t.Fatalf("put user %s: %v", key, err)
+		}
+	}
+	return b
 }
 
 // startEchoServer 起测试服务 B：把收到的字节原样写回。
@@ -64,7 +79,7 @@ func startEchoServer(t *testing.T) string {
 
 // startForwardLink 组装服务端 C 与客户端 D：C 接受用户接入并注册 user_key → clientName，
 // D 以 clientName 接入；返回服务端句柄。cfg/muxer 为 nil 时用默认值，两端一致。
-func startForwardLink(t *testing.T, cfg *tcp.SessionConfig, muxer tcp.Muxer, registry transport.UserRegistry, clientName string) *testPlane {
+func startForwardLink(t *testing.T, cfg *tcp.SessionConfig, muxer tcp.Muxer, registry *access.Bindings, clientName string) *testPlane {
 	t.Helper()
 
 	plane := startPlane(t, planeOptions{
@@ -278,7 +293,7 @@ func TestForwardHubLongLivedTunnel(t *testing.T) {
 		t.Fatalf("parse echo server address: %v", err)
 	}
 	cfg := longConnSessionConfig()
-	plane := startForwardLink(t, cfg, nil, testRegistry{forwardTestKey: forwardClient}, forwardClient)
+	plane := startForwardLink(t, cfg, nil, newUserBindings(t, map[string]string{forwardTestKey: forwardClient}), forwardClient)
 
 	user, res := dialUser(t, plane, forwardTestKey, cfg, nil)
 	if !res.OK {
@@ -308,7 +323,7 @@ func TestForwardHubDenials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse echo server address: %v", err)
 	}
-	registry := testRegistry{forwardTestKey: forwardClient}
+	registry := newUserBindings(t, map[string]string{forwardTestKey: forwardClient})
 
 	t.Run("未注册的 user_key", func(t *testing.T) {
 		plane := startForwardLink(t, nil, nil, registry, forwardClient)
@@ -378,7 +393,7 @@ func TestForwardHubDenials(t *testing.T) {
 // TestUserAuthReturnsClientConfig 验证用户侧两件事：UserAuth 把用户端自报信息带到
 // 服务端并随会话登记；认证应答回带绑定客户端的配置（在线=完整上报值，离线=仅分组和名称）。
 func TestUserAuthReturnsClientConfig(t *testing.T) {
-	registry := testRegistry{forwardTestKey: forwardClient}
+	registry := newUserBindings(t, map[string]string{forwardTestKey: forwardClient})
 
 	t.Run("客户端在线", func(t *testing.T) {
 		plane := startForwardLink(t, nil, nil, registry, forwardClient)
@@ -415,7 +430,7 @@ func assertUserInfo(t *testing.T, plane *testPlane) {
 
 	deadline := time.Now().Add(sessionTimeout)
 	for {
-		for _, si := range plane.Sessions().Snapshot() {
+		for _, si := range plane.sessions.Snapshot() {
 			if si.Kind != tcp.KindUser {
 				continue
 			}

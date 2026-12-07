@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"fmt"
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/inbound"
 	"io"
 	"net"
@@ -26,7 +27,6 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
@@ -92,7 +92,7 @@ func TestSSPluginEndToEnd(t *testing.T) {
 	go func() { _ = agent.Serve() }()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for svc.Sessions().ClientCount() == 0 {
+	for sessions.ClientCount() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("client session never registered")
 		}
@@ -101,9 +101,9 @@ func TestSSPluginEndToEnd(t *testing.T) {
 
 	// ss 插件：启用 + 密码路由（ss 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := admin.NewBindings(st)
-	plugins := plugin.NewRegistry(context.Background(), inbound.NewSSPlugin(st, bindings, svc.Sessions(), nil))
-	bindings.Watch(func(c admin.UserChange) {
+	bindings := access.NewBindings(st)
+	plugins := plugin.NewRegistry(context.Background(), inbound.NewSSPlugin(st, bindings, sessions, nil))
+	bindings.Watch(func(c access.UserChange) {
 		plugins.SyncUser(c.Protocol, c.Key, c.Client, c.Status, c.Deleted)
 	})
 	if err := plugins.Start(context.Background()); err != nil {
@@ -123,7 +123,7 @@ func TestSSPluginEndToEnd(t *testing.T) {
 	if err := ss.Enable(context.Background(), map[string]string{"port": strconv.Itoa(freePort)}); err != nil {
 		t.Fatalf("enable ss: %v", err)
 	}
-	if err := bindings.PutUser(context.Background(), store.UserBinding{
+	if err := bindings.SaveUser(context.Background(), store.UserBinding{
 		Key: e2eSSPassword, Protocol: store.ProtocolSS, Name: "e2e-ss",
 		Status: store.UserEnabled, Client: "test:edge",
 	}); err != nil {
@@ -149,7 +149,7 @@ func TestSSPluginEndToEnd(t *testing.T) {
 		t.Fatalf("response = %q, want origin payload", string(got))
 	}
 	for _, method := range []string{"aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"} {
-		if err := bindings.PutUser(context.Background(), store.UserBinding{
+		if err := bindings.SaveUser(context.Background(), store.UserBinding{
 			Key: method + "-password", Protocol: store.ProtocolSS, Name: method,
 			Status: store.UserEnabled, Client: "test:edge", Config: store.UserConfig{SSMethod: method},
 		}); err != nil {

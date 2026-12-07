@@ -5,22 +5,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/store"
 )
 
 // newTestBindings 打开一套走临时 sqlite 的绑定表门面。
-func newTestBindings(t *testing.T) *Bindings {
+func newTestBindings(t *testing.T) *access.Bindings {
 	t.Helper()
 	st, err := store.Open(context.Background(), "sqlite", filepath.Join(t.TempDir(), "bindings.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return NewBindings(st)
+	return access.NewBindings(st)
 }
 
 // mustAuthKey 写入一条密钥，失败即终止用例。
-func mustAuthKey(t *testing.T, b *Bindings, key, scope string) {
+func mustAuthKey(t *testing.T, b *access.Bindings, key, scope string) {
 	t.Helper()
 	if err := b.SetAuthKey(context.Background(), key, scope); err != nil {
 		t.Fatalf("set auth key %q scope %q: %v", key, scope, err)

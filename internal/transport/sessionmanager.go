@@ -64,8 +64,8 @@ func NewSessionManager() *SessionManager {
 	}
 }
 
-// clientOf 取出会话携带的客户端视图；只有客户端会话有。
-func clientOf(info *tcp.SessionInfo) *Session {
+// ClientOf 取出会话携带的客户端视图；只有客户端会话有。
+func ClientOf(info *tcp.SessionInfo) *Session {
 	client, _ := info.Meta.(*Session)
 	return client
 }
@@ -82,7 +82,7 @@ func (m *SessionManager) Handshake(session tcp.Session) (tcp.SessionInfo, error)
 // 并建按名索引；管理器已关闭时返回 error，事件循环会据此拒绝该会话。
 func (m *SessionManager) OnSessionOpen(info *tcp.SessionInfo) error {
 	info.Since = time.Now()
-	entry := &sessionEntry{info: info, client: clientOf(info)}
+	entry := &sessionEntry{info: info, client: ClientOf(info)}
 
 	m.mu.Lock()
 	if m.closed {

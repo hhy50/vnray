@@ -14,7 +14,7 @@ func InitialStates(names []string) ([]store.PluginState, error) {
 		cfg := store.PluginConfig{}
 		switch name {
 		case pluginV2Ray:
-			cfg.Ports = map[store.Protocol]int{store.ProtocolVMess: defaultVMessPort, store.ProtocolVLESS: defaultVLESSPort}
+			cfg.Ports = map[store.Protocol]int{store.ProtocolVMESS: defaultVMessPort, store.ProtocolVLESS: defaultVLESSPort}
 		case pluginSS, pluginVNRayUser:
 			continue
 		default:

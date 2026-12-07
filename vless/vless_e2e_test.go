@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"github.com/hhy50/vnray/internal/access"
 	"io"
 	"net"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hhy50/vnray/admin"
 	"github.com/hhy50/vnray/internal/client"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/core"
@@ -115,7 +115,7 @@ func runVlessPlugin(t *testing.T, useTLS bool, exercise func(net.Conn)) {
 	go func() { _ = agent.Serve() }()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for svc.Sessions().ClientCount() == 0 {
+	for sessions.ClientCount() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("client session never registered")
 		}
@@ -124,9 +124,9 @@ func runVlessPlugin(t *testing.T, useTLS bool, exercise func(net.Conn)) {
 
 	// v2ray 插件的 vless 入站：启用 + uuid 路由（uuid 用户写进绑定表，与生产装配同一条路径）。
 	st := testStore(t)
-	bindings := admin.NewBindings(st)
-	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, svc.Sessions(), nil))
-	bindings.Watch(func(c admin.UserChange) {
+	bindings := access.NewBindings(st)
+	plugins := plugin.NewRegistry(context.Background(), inbound.NewV2RayPlugin(st, bindings, sessions, nil))
+	bindings.Watch(func(c access.UserChange) {
 		p, err := plugins.Get("v2ray")
 		if err != nil {
 			return
@@ -157,7 +157,7 @@ func runVlessPlugin(t *testing.T, useTLS bool, exercise func(net.Conn)) {
 		t.Fatalf("enable v2ray: %v", err)
 	}
 	// vless 用户以 protocol=vless 登记：该协议只进 vless 入站的验证器。
-	if err := bindings.PutUser(context.Background(), store.UserBinding{
+	if err := bindings.SaveUser(context.Background(), store.UserBinding{
 		Key: e2eUUID, Protocol: store.ProtocolVLESS, Name: "e2e-vless",
 		Status: store.UserEnabled, Client: "test:edge",
 	}); err != nil {

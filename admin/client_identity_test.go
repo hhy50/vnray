@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"github.com/hhy50/vnray/internal/access"
 	"net"
 	"net/http"
 	"testing"
@@ -16,7 +17,7 @@ import (
 func TestClientIdentityListAndDetail(t *testing.T) {
 	s := newTestAdminService(t)
 	st := s.opts.Store.(store.Store)
-	bindings := NewBindings(st)
+	bindings := access.NewBindings(st)
 	s.opts.Bindings = bindings
 	groups := []string{"office", "lab", "home"}
 	for i, group := range groups {
@@ -26,7 +27,7 @@ func TestClientIdentityListAndDetail(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := bindings.SetClient(context.Background(), ClientBinding{ClientKey: key, Config: string(reported)}); err != nil {
+		if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: key, Config: string(reported)}); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.AddClientTraffic(context.Background(), key, int64(i+1), int64(i+11)); err != nil {

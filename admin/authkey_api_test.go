@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"github.com/hhy50/vnray/internal/access"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 func TestAPIKeyGeneration(t *testing.T) {
 	s := newTestAdminService(t)
-	s.opts.Bindings = NewBindings(s.opts.Store.(store.Store))
+	s.opts.Bindings = access.NewBindings(s.opts.Store.(store.Store))
 	generated := make(map[string]bool)
 	for _, tc := range []struct {
 		body   string
