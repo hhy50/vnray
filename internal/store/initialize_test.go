@@ -52,7 +52,7 @@ func TestInitializeRollbackAndRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			db = st.(GORMSource).GORM()
-			for _, model := range []any{&AuthKeyModel{}, &serviceSettingsModel{}, &PluginState{}, &initializationModel{}} {
+			for _, model := range []any{&AuthKeyModel{}, &ServiceSettingsModel{}, &PluginState{}, &InitializationModel{}} {
 				var count int64
 				if err := db.Model(model).Count(&count).Error; err != nil || count != 0 {
 					t.Fatalf("rollback left %T: count=%d err=%v", model, count, err)
@@ -94,7 +94,7 @@ func assertInitialized(t *testing.T, st Store, data InitialData) {
 	if err != nil || !found || state.Status != PluginEnabled {
 		t.Fatalf("plugin=%+v found=%v err=%v", state, found, err)
 	}
-	var init initializationModel
+	var init InitializationModel
 	if err := st.(GORMSource).GORM().First(&init, 1).Error; err != nil || init.Version != initializationVersion {
 		t.Fatalf("version=%+v err=%v", init, err)
 	}
@@ -191,7 +191,7 @@ func TestInitializeLegacyAndPartial(t *testing.T) {
 
 func TestInitializeRejectsFutureVersion(t *testing.T) {
 	st := sqliteStore(t)
-	if err := st.(GORMSource).GORM().Create(&initializationModel{ID: 1, Version: initializationVersion + 1}).Error; err != nil {
+	if err := st.(GORMSource).GORM().Create(&InitializationModel{ID: 1, Version: initializationVersion + 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := initializeTestStore(t, st, testInitialData()); err == nil {

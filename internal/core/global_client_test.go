@@ -24,7 +24,7 @@ func TestGlobalClientLiveConfig(t *testing.T) {
 	defer cancel()
 	st := testStore(t)
 	b := access.NewClients(st)
-	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: store.ParseClientConfig(`{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`)}); err != nil {
 		t.Fatal(err)
 	}
 	limits := ratelimit.NewRegistry()
@@ -172,7 +172,7 @@ func TestClientResolvesPushedLayers(t *testing.T) {
 	defer cancel()
 	st := testStore(t)
 	b := access.NewClients(st)
-	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: `{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.9"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`}); err != nil {
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "default:edge", ServerConfig: store.ParseClientConfig(`{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.9"}],"ip_maps":[{"from":"186.12.12.1","to":"10.0.0.1"}]}`)}); err != nil {
 		t.Fatal(err)
 	}
 	limits := ratelimit.NewRegistry()

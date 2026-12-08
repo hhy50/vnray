@@ -240,22 +240,18 @@ func (s *AdminService) apiClientDetail(w http.ResponseWriter, r *http.Request) {
 			out.HasStored = true
 			out.Local = cb.Type == store.ClientTypeLocal
 			out.UpdatedAt = cb.UpdatedAt.Format("2006-01-02 15:04:05")
-			switch {
-			case cb.ServerConfig == "":
-				out.ServerConfig = "{}"
-			case jsonValid(cb.ServerConfig):
-				out.ServerConfig = prettyJSON(cb.ServerConfig)
-			default:
-				out.ServerConfig, out.StoredRaw = cb.ServerConfig, true
+			cfg := cb.ServerConfig
+			if raw := cfg.Raw(); raw != "" {
+				out.ServerConfig, out.StoredRaw = raw, true
+			} else if pretty, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+				out.ServerConfig = string(pretty)
 			}
-			// 本客户端配置、日志级别与并发上限同出一行，解析一次即可，不必再各查一次库。
-			cc := store.ParseClientConfig(cb.ServerConfig)
-			out.LogLevel, out.Concurrency = cc.LogLevel, cc.Concurrency
-			if cc.CustomHosts != nil {
-				out.Hosts = cc.CustomHosts
+			out.LogLevel, out.Concurrency = cfg.LogLevel, cfg.Concurrency
+			if cfg.CustomHosts != nil {
+				out.Hosts = cfg.CustomHosts
 			}
-			if cc.IPMaps != nil {
-				out.IPMaps = cc.IPMaps
+			if cfg.IPMaps != nil {
+				out.IPMaps = cfg.IPMaps
 			}
 			if out.ReportedJSON == "" && cb.Config != "" {
 				if jsonValid(cb.Config) {
@@ -295,31 +291,17 @@ func (s *AdminService) apiClientConfigSave(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	raw := strings.TrimSpace(in.Config)
-	var obj map[string]any
+	var cfg store.ClientConfig
 	if raw != "" {
+		var obj map[string]any
 		if !jsonUnmarshalObj(raw, &obj) || obj == nil {
 			apiFailKey(w, r, http.StatusBadRequest, msgConfigNotObject)
 			return
 		}
+		cfg = store.ParseClientConfig(raw)
 	}
-	if obj == nil {
-		obj = map[string]any{}
-	}
-	current, _ := obj["log_level"].(string)
-	if norm, _ := parseLogLevel(current); norm != level {
-		if level == "" {
-			delete(obj, "log_level")
-		} else {
-			obj["log_level"] = level
-		}
-		merged, err := jsonMarshalIndent(obj)
-		if err != nil {
-			apiFailKey(w, r, http.StatusBadRequest, msgConfigNotObject)
-			return
-		}
-		raw = string(merged)
-	}
-	if err := s.opts.Clients.SaveClientServerConfig(r.Context(), name, raw); err != nil {
+	cfg.LogLevel = level
+	if err := s.opts.Clients.SaveClientServerConfig(r.Context(), name, cfg); err != nil {
 		logging.Error("admin: client config save failed", "client", name, "err", err)
 		apiFailKey(w, r, http.StatusInternalServerError, msgSaveStoreFailed)
 		return
@@ -388,28 +370,15 @@ func (s *AdminService) apiClientHostsSave(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	err = s.opts.Clients.UpdateClientServerConfig(r.Context(), name, func(raw string) (string, error) {
-		obj := map[string]any{}
-		if raw != "" && (!jsonUnmarshalObj(raw, &obj) || obj == nil) {
-			return "", errClientConfigInvalid
+	err = s.opts.Clients.UpdateClientServerConfig(r.Context(), name, func(cfg store.ClientConfig) (store.ClientConfig, error) {
+		// 坏行按原文写回，改了也存不进去，宁可报错让运维先去配置页修。
+		if cfg.Raw() != "" {
+			return cfg, errClientConfigInvalid
 		}
-		if len(hosts) == 0 {
-			delete(obj, "custom_hosts")
-		} else {
-			obj["custom_hosts"] = hosts
-		}
-		if len(ipMaps) == 0 {
-			delete(obj, "ip_maps")
-		} else {
-			obj["ip_maps"] = ipMaps
-		}
-		if in.Concurrency == 0 {
-			delete(obj, "concurrency")
-		} else {
-			obj["concurrency"] = in.Concurrency
-		}
-		merged, err := jsonMarshalIndent(obj)
-		return string(merged), err
+		cfg.CustomHosts = hosts
+		cfg.IPMaps = ipMaps
+		cfg.Concurrency = in.Concurrency
+		return cfg, nil
 	})
 	if errors.Is(err, errClientConfigInvalid) {
 		apiFailKey(w, r, http.StatusBadRequest, msgExistingConfigInvalid)

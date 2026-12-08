@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/config"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/secure"
-	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/tcp"
 	"github.com/hhy50/vnray/internal/transport"
 )
@@ -48,10 +48,10 @@ func (s *ConnectorService) Handshake(session tcp.Session) (tcp.SessionInfo, erro
 	s.saveClientReport(ctx, client, info)
 	clientKey := info.ClientKey()
 	// 日志级别、并发上限与下发快照一次读出：握手路径上少两次点查。
-	var runtime store.ClientRuntime
+	var runtime access.ClientRuntime
 	if s.clients != nil {
 		runtime = s.clients.ClientRuntime(ctx, clientKey)
-		client.SetClientConcurrency(runtime.Concurrency)
+		client.SetClientConcurrency(runtime.Settings.Concurrency)
 	}
 	if err := client.SendConfigReportResult(stream, func() protocol.PushConfig { return runtime.Push }); err != nil {
 		return tcp.SessionInfo{}, err
@@ -61,7 +61,7 @@ func (s *ConnectorService) Handshake(session tcp.Session) (tcp.SessionInfo, erro
 		Remote:  session.RemoteAddr().String(),
 		Kind:    tcp.KindClient,
 		Name:    clientKey,
-		Log:     logging.NewScoped(runtime.LogLevel, "client", clientKey),
+		Log:     logging.NewScoped(runtime.Settings.LogLevel, "client", clientKey),
 		Meta:    client,
 	}, nil
 }

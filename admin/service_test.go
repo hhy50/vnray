@@ -224,7 +224,7 @@ func TestClientConfigAPI(t *testing.T) {
 		t.Fatalf("save: status = %d, body %s", w.Code, w.Body.String())
 	}
 	cb, ok := bindings.LookupClient(context.Background(), "edge-1")
-	if !ok || cb.ServerConfig != `{"note":"ops"}` {
+	if !ok || !strings.Contains(storedJSON(t, cb.ServerConfig), `"note":"ops"`) {
 		t.Fatalf("stored config = %+v, want the saved JSON in server_config", cb)
 	}
 
@@ -232,7 +232,7 @@ func TestClientConfigAPI(t *testing.T) {
 	if w := save(apiClientConfigIn{Config: ""}, "edge-1"); w.Code != http.StatusOK {
 		t.Fatalf("clear: status = %d", w.Code)
 	}
-	if cb, ok := bindings.LookupClient(context.Background(), "edge-1"); !ok || cb.ServerConfig != "" {
+	if cb, ok := bindings.LookupClient(context.Background(), "edge-1"); !ok || cb.ServerConfig.Encode() != "" {
 		t.Fatalf("cleared config = %+v, want an empty config", cb)
 	}
 }
@@ -259,22 +259,22 @@ func TestClientConfigLogLevel(t *testing.T) {
 	if !ok {
 		t.Fatal("client binding not stored")
 	}
-	if cfg := store.ParseClientConfig(cb.ServerConfig); cfg.LogLevel != "debug" {
-		t.Fatalf("stored log_level = %q, want debug (server_config %s)", cfg.LogLevel, cb.ServerConfig)
+	if cb.ServerConfig.LogLevel != "debug" {
+		t.Fatalf("stored log_level = %q, want debug (server_config %s)", cb.ServerConfig.LogLevel, storedJSON(t, cb.ServerConfig))
 	}
-	if !strings.Contains(cb.ServerConfig, `"note"`) {
-		t.Fatalf("other keys were dropped: %s", cb.ServerConfig)
+	if !strings.Contains(storedJSON(t, cb.ServerConfig), `"note"`) {
+		t.Fatalf("other keys were dropped: %s", storedJSON(t, cb.ServerConfig))
 	}
 	if cb.Config != `{"name":"edge-1","os":"darwin"}` {
 		t.Fatalf("reported snapshot was touched: %q", cb.Config)
 	}
 
-	if w := save(apiClientConfigIn{Config: cb.ServerConfig, LogLevel: "info"}); w.Code != http.StatusOK {
+	if w := save(apiClientConfigIn{Config: storedJSON(t, cb.ServerConfig), LogLevel: "info"}); w.Code != http.StatusOK {
 		t.Fatalf("reset: status = %d", w.Code)
 	}
 	cb, _ = bindings.LookupClient(context.Background(), "edge-1")
-	if cfg := store.ParseClientConfig(cb.ServerConfig); cfg.LogLevel != "" {
-		t.Fatalf("stored log_level = %q after resetting to info, want empty", cfg.LogLevel)
+	if cb.ServerConfig.LogLevel != "" {
+		t.Fatalf("stored log_level = %q after resetting to info, want empty", cb.ServerConfig.LogLevel)
 	}
 }
 
@@ -290,5 +290,40 @@ func TestUserLimitsAPIRejectsInvalidInput(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("body %+v: status = %d, want 400", body, w.Code)
 		}
+	}
+}
+
+// storedJSON 把结构体列还原成 JSON 文本，供断言复核落库形状。
+func storedJSON(t *testing.T, c store.ClientConfig) string {
+	t.Helper()
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestClientHostsRejectsBrokenStoredConfig 断言库里是非法 JSON 时，Hosts 表单不会静默
+// 写入一个改不动的值：坏行按原文写回，改动只会在运维去配置页修好后才生效。
+func TestClientHostsRejectsBrokenStoredConfig(t *testing.T) {
+	bindings := newTestClients(t)
+	service := &AdminService{opts: AdminOptions{Clients: bindings}}
+	var broken store.ClientConfig
+	if err := broken.Scan([]byte(`{oops`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindings.SetClient(context.Background(), store.ClientBinding{Key: "edge-1", ServerConfig: broken}); err != nil {
+		t.Fatal(err)
+	}
+	w, r := apiContext(http.MethodPost, "/admin/ops/api/clients/edge-1/hosts",
+		apiClientHostsIn{Hosts: []apiHostRow{{Domain: "a.b", IP: "1.2.3.4"}}},
+		map[string]string{"name": "edge-1"})
+	service.apiClientHostsSave(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400, body %s", w.Code, w.Body.String())
+	}
+	cb, ok := bindings.LookupClient(context.Background(), "edge-1")
+	if !ok || cb.ServerConfig.Raw() != `{oops` {
+		t.Fatalf("broken row was rewritten: %+v", cb)
 	}
 }

@@ -10,9 +10,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// sql.go 只放 SQL 存储的装配与 CRUD；各表的 GORM 模型（表结构）在以表名命名的
-// 同包文件里：user_bindings.go、client_bindings.go、auth_keys.go、plugin.go、
-// user_traffic.go、client_traffic.go、port_mappings.go、service_settings.go。
+// sql.go 只放 SQL 存储的装配与 CRUD。每个领域一个文件，表模型、值类型与 JSON 列
+// 编解码都放在该领域的文件里：user.go、client.go、authkey.go、portmap.go、
+// traffic.go、service_settings.go、plugin.go。
 
 // sqlStore 是基于 GORM 的实现，SQLite 与 MySQL 共用同一套语句，
 // 方言差异（upsert / 建表）由 GORM 的 clause 与 AutoMigrate 吸收。
@@ -135,23 +135,20 @@ func (s *sqlStore) GetClient(ctx context.Context, key string) (ClientBinding, bo
 
 // SetClientReportedConfig 更新客户端上报列。
 func (s *sqlStore) SetClientReportedConfig(ctx context.Context, key, reported string) error {
-	return s.setClientConfigColumn(ctx, key, reported, "config")
+	b := ClientBinding{Key: key, Type: ClientTypeProxy, Config: reported}
+	return s.upsertClientColumn(ctx, b, "config")
 }
 
 // SetClientServerConfig 更新运维配置列。
-func (s *sqlStore) SetClientServerConfig(ctx context.Context, key, settings string) error {
-	return s.setClientConfigColumn(ctx, key, settings, "server_config")
+func (s *sqlStore) SetClientServerConfig(ctx context.Context, key string, settings ClientConfig) error {
+	b := ClientBinding{Key: key, Type: ClientTypeProxy, ServerConfig: settings}
+	return s.upsertClientColumn(ctx, b, "server_config")
 }
 
-func (s *sqlStore) setClientConfigColumn(ctx context.Context, key, value, column string) error {
-	b := ClientBinding{Key: key, Type: ClientTypeProxy}
+// upsertClientColumn 只改一列，另一列在冲突时保持库里的值。
+func (s *sqlStore) upsertClientColumn(ctx context.Context, b ClientBinding, column string) error {
 	if err := validateClient(b); err != nil {
 		return err
-	}
-	if column == "config" {
-		b.Config = value
-	} else {
-		b.ServerConfig = value
 	}
 	b.CreatedAt = time.Now()
 	b.UpdatedAt = b.CreatedAt
@@ -296,16 +293,16 @@ func (s *sqlStore) AddUserTraffic(ctx context.Context, p Protocol, key string, u
 	if up == 0 && down == 0 {
 		return nil
 	}
-	return s.addTraffic(ctx, &userTrafficModel{}, "protocol = ? AND user_key = ?",
+	return s.addTraffic(ctx, &UserTrafficModel{}, "protocol = ? AND user_key = ?",
 		[]any{string(p), key}, up, down, func() error {
-			return s.db.WithContext(ctx).Create(&userTrafficModel{
+			return s.db.WithContext(ctx).Create(&UserTrafficModel{
 				Protocol: string(p), Key: key, Up: up, Down: down, UpdatedAt: time.Now(),
 			}).Error
 		})
 }
 
 func (s *sqlStore) ListUserTraffic(ctx context.Context) ([]UserTraffic, error) {
-	var rows []userTrafficModel
+	var rows []UserTrafficModel
 	if err := s.db.WithContext(ctx).Order("protocol, user_key").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("store: list user traffic: %w", err)
 	}
@@ -317,7 +314,7 @@ func (s *sqlStore) ListUserTraffic(ctx context.Context) ([]UserTraffic, error) {
 }
 
 func (s *sqlStore) DeleteUserTraffic(ctx context.Context, p Protocol, key string) (bool, error) {
-	res := s.db.WithContext(ctx).Where("protocol = ? AND user_key = ?", string(p), key).Delete(&userTrafficModel{})
+	res := s.db.WithContext(ctx).Where("protocol = ? AND user_key = ?", string(p), key).Delete(&UserTrafficModel{})
 	if res.Error != nil {
 		return false, fmt.Errorf("store: delete user traffic: %w", res.Error)
 	}
@@ -488,7 +485,7 @@ func (s *sqlStore) ListPlugins(ctx context.Context) ([]PluginState, error) {
 
 // GetServiceSettings 实现 Store：读取全部运行时配置段（段名 → 原文）。
 func (s *sqlStore) GetServiceSettings(ctx context.Context) (map[string]string, error) {
-	var rows []serviceSettingsModel
+	var rows []ServiceSettingsModel
 	if err := s.db.WithContext(ctx).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("store: get service settings: %w", err)
 	}
@@ -508,12 +505,12 @@ func (s *sqlStore) SetServiceSettings(ctx context.Context, values map[string]str
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for key, value := range values {
 			if value == "" {
-				if err := tx.Where("setting_key = ?", key).Delete(&serviceSettingsModel{}).Error; err != nil {
+				if err := tx.Where("setting_key = ?", key).Delete(&ServiceSettingsModel{}).Error; err != nil {
 					return err
 				}
 				continue
 			}
-			row := serviceSettingsModel{Key: key, Value: value, UpdatedAt: time.Now()}
+			row := ServiceSettingsModel{Key: key, Value: value, UpdatedAt: time.Now()}
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "setting_key"}},
 				DoUpdates: clause.AssignmentColumns([]string{"setting_value", "updated_at"}),

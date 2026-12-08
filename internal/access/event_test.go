@@ -21,7 +21,9 @@ func (s *eventClientStore) GetClient(context.Context, string) (store.ClientBindi
 	return s.row, s.existed, nil
 }
 
-func (s *eventClientStore) SetClientServerConfig(context.Context, string, string) error { return nil }
+func (s *eventClientStore) SetClientServerConfig(context.Context, string, store.ClientConfig) error {
+	return nil
+}
 
 func (s *eventClientStore) DeleteClient(context.Context, string) (bool, error) {
 	deleted := s.existed
@@ -45,11 +47,11 @@ func TestClientEventsPublishOnWritePaths(t *testing.T) {
 	if err := b.SetClient(context.Background(), st.row); err != nil {
 		t.Fatalf("set client: %v", err)
 	}
-	if err := b.SaveClientServerConfig(context.Background(), "edge", "{}"); err != nil {
+	if err := b.SaveClientServerConfig(context.Background(), "edge", store.ClientConfig{}); err != nil {
 		t.Fatalf("save server config: %v", err)
 	}
-	if err := b.UpdateClientServerConfig(context.Background(), "edge", func(string) (string, error) {
-		return "{}", nil
+	if err := b.UpdateClientServerConfig(context.Background(), "edge", func(cfg store.ClientConfig) (store.ClientConfig, error) {
+		return cfg, nil
 	}); err != nil {
 		t.Fatalf("update server config: %v", err)
 	}

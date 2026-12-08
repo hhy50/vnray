@@ -20,7 +20,7 @@ type Store interface {
 	// SetClientReportedConfig 只更新客户端上报列，缺少记录时创建 proxy 客户端。
 	SetClientReportedConfig(ctx context.Context, key, reported string) error
 	// SetClientServerConfig 只更新运维配置列，保留客户端上报快照。
-	SetClientServerConfig(ctx context.Context, key, settings string) error
+	SetClientServerConfig(ctx context.Context, key string, settings ClientConfig) error
 	// GetClient 按 Key 读取一条客户端记录；不存在时 ok 为 false。
 	GetClient(ctx context.Context, key string) (ClientBinding, bool, error)
 	// DeleteClient 删除一条客户端记录；不存在时返回 false。

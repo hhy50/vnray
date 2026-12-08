@@ -214,7 +214,7 @@ func TestClientBindingConformance(t *testing.T) {
 			}
 			// 上报快照与运维配置分列：写入其一不得覆盖另一个。
 			mustSetClient(t, st, ClientBinding{Key: "edge-2", Type: ClientTypeProxy,
-				Config: `{"note":"b2"}`, ServerConfig: `{"log_level":"warn"}`})
+				Config: `{"note":"b2"}`, ServerConfig: ClientConfig{LogLevel: "warn"}})
 			second, _, _ := st.GetClient(ctx, "edge-2")
 			if second.ID != first.ID {
 				t.Errorf("reconnect changed id: %d → %d", first.ID, second.ID)
@@ -222,16 +222,16 @@ func TestClientBindingConformance(t *testing.T) {
 			if second.Config != `{"note":"b2"}` {
 				t.Errorf("reconnect config = %q, want updated", second.Config)
 			}
-			if second.ServerConfig != `{"log_level":"warn"}` {
-				t.Errorf("reconnect server_config = %q, want kept", second.ServerConfig)
+			if second.ServerConfig.LogLevel != "warn" {
+				t.Errorf("reconnect server_config = %+v, want kept", second.ServerConfig)
 			}
 			mustSetClient(t, st, ClientBinding{Key: "edge-2", Type: ClientTypeProxy,
-				ServerConfig: `{"log_level":"info"}`})
+				ServerConfig: ClientConfig{LogLevel: "info"}})
 			third, _, _ := st.GetClient(ctx, "edge-2")
 			// Store 是全量 upsert：没传的列就是清空，两列的"保留"语义由 access.Clients
 			// 的读改写保证（见 admin 包的 SaveClientReportedConfig 测试）。
-			if third.ServerConfig != `{"log_level":"info"}` || third.Config != "" {
-				t.Fatalf("after server-side update: config=%q server_config=%q, want config cleared",
+			if third.ServerConfig.LogLevel != "info" || third.Config != "" {
+				t.Fatalf("after server-side update: config=%q server_config=%+v, want config cleared",
 					third.Config, third.ServerConfig)
 			}
 

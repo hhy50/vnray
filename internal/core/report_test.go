@@ -149,7 +149,7 @@ func TestConfigReportsRefreshMetadataAndConfig(t *testing.T) {
 	if !ok {
 		t.Fatal("initial report was not saved")
 	}
-	binding.ServerConfig = `{"custom_hosts":[{"domain":"test.local","ip":"127.0.0.2"}]}`
+	binding.ServerConfig = store.ParseClientConfig(`{"custom_hosts":[{"domain":"test.local","ip":"127.0.0.2"}]}`)
 	if err := b.SetClient(context.Background(), binding); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,12 @@ func TestClientReportsSameNameAcrossGroups(t *testing.T) {
 	svc, mgr := newSecureTestServer(t, b, key)
 	for i, group := range []string{"office", "lab"} {
 		info := protocol.ClientInfo{Group: group, Name: "edge"}
-		settings := fmt.Sprintf(`{"concurrency":%d,"custom_hosts":[{"domain":"test.local","ip":"127.0.0.%d"}]}`, i+1, i+2)
+		settings := store.ClientConfig{
+			Concurrency: i + 1,
+			ClientConfig: protocol.ClientConfig{
+				CustomHosts: []protocol.CustomHost{{Domain: "test.local", IP: fmt.Sprintf("127.0.0.%d", i+2)}},
+			},
+		}
 		if err := b.SetClient(context.Background(), store.ClientBinding{Key: info.ClientKey(), ServerConfig: settings}); err != nil {
 			t.Fatal(err)
 		}

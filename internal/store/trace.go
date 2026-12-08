@@ -81,7 +81,7 @@ func (s tracedStore) SetClientReportedConfig(ctx context.Context, key, reported 
 }
 
 // SetClientServerConfig 记录运维配置写入的查询日志。
-func (s tracedStore) SetClientServerConfig(ctx context.Context, key, settings string) (err error) {
+func (s tracedStore) SetClientServerConfig(ctx context.Context, key string, settings ClientConfig) (err error) {
 	defer traceQuery(time.Now(), "SetClientServerConfig", key, &err)
 	return s.Store.SetClientServerConfig(ctx, key, settings)
 }

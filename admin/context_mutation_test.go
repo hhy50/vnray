@@ -31,7 +31,7 @@ func (b *observedMutationBindings) UpdateUser(ctx context.Context, p store.Proto
 	return b.UserBindings.UpdateUser(ctx, p, key, mutate)
 }
 
-func (b *observedMutationBindings) UpdateClientServerConfig(ctx context.Context, name string, mutate func(string) (string, error)) error {
+func (b *observedMutationBindings) UpdateClientServerConfig(ctx context.Context, name string, mutate func(store.ClientConfig) (store.ClientConfig, error)) error {
 	b.clientContext = ctx
 	err := b.ClientBindings.UpdateClientServerConfig(ctx, name, mutate)
 	if err == nil && b.cancelCommit != nil {
@@ -116,7 +116,7 @@ func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 	st := s.opts.Store.(store.Store)
 	users := access.NewUsers(st)
 	clients := access.NewClients(st)
-	if err := clients.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"warn"}`}); err != nil {
+	if err := clients.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: store.ClientConfig{LogLevel: "warn"}}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mutationContextKey{}, "hosts"))
@@ -193,7 +193,7 @@ func TestClientHostsPublishesAfterRequestCancellation(t *testing.T) {
 		t.Fatal("committed configuration was not pushed")
 	}
 	savedBinding, ok := clients.LookupClient(context.Background(), "edge")
-	saved := store.ParseClientConfig(savedBinding.ServerConfig)
+	saved := savedBinding.ServerConfig
 	if !ok || len(saved.CustomHosts) != 1 || saved.LogLevel != "warn" || saved.Concurrency != 9 {
 		t.Fatalf("hosts mutation did not preserve the saved configuration: %+v", saved)
 	}

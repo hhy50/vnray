@@ -54,8 +54,8 @@ type UserBindings interface {
 type ClientBindings interface {
 	ClientSnapshot(context.Context) []store.ClientBinding
 	LookupClient(context.Context, string) (store.ClientBinding, bool)
-	SaveClientServerConfig(context.Context, string, string) error
-	UpdateClientServerConfig(context.Context, string, func(string) (string, error)) error
+	SaveClientServerConfig(context.Context, string, store.ClientConfig) error
+	UpdateClientServerConfig(context.Context, string, func(store.ClientConfig) (store.ClientConfig, error)) error
 	PushClientConfig(context.Context, *transport.Session) error
 }
 

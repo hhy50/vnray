@@ -27,7 +27,7 @@ func TestGlobalClientSeparateLayers(t *testing.T) {
 		t.Fatalf("global config for new client: %+v", got)
 	}
 	raw := `{"custom_hosts":[{"domain":"vpn.route","ip":"10.0.0.1"}],"ip_maps":[{"from":"186.12.12.*","to":"10.0.0.*"}]}`
-	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: raw}); err != nil {
+	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "edge", ServerConfig: store.ParseClientConfig(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	local := b.ClientRuntime(context.Background(), "edge").Push.ClientConfig
@@ -120,7 +120,7 @@ func TestPushConfigWithoutGlobal(t *testing.T) {
 	s := newTestAdminService(t)
 	b := access.NewClients(s.opts.Store.(store.Store))
 	if err := b.SetClient(context.Background(), store.ClientBinding{Key: "edge",
-		ServerConfig: `{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}]}`}); err != nil {
+		ServerConfig: store.ParseClientConfig(`{"custom_hosts":[{"domain":"local.route","ip":"10.0.0.1"}]}`)}); err != nil {
 		t.Fatal(err)
 	}
 	got := b.ClientRuntime(context.Background(), "edge").Push

@@ -39,30 +39,30 @@ func (s *blockingSetClientStore) SetClient(_ context.Context, b store.ClientBind
 func TestSetClientInvalidatesAfterWrite(t *testing.T) {
 	ctx := context.Background()
 	st := &blockingSetClientStore{
-		row:     store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"info"}`},
+		row:     store.ClientBinding{Key: "edge", ServerConfig: store.ClientConfig{LogLevel: "info"}},
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
 	clients := NewClients(st)
-	if got := clients.ClientRuntime(ctx, "edge").LogLevel; got != "info" {
+	if got := clients.ClientRuntime(ctx, "edge").Settings.LogLevel; got != "info" {
 		t.Fatalf("seed log level = %q, want info", got)
 	}
 
 	done := make(chan error, 1)
 	go func() {
-		done <- clients.SetClient(ctx, store.ClientBinding{Key: "edge", ServerConfig: `{"log_level":"debug"}`})
+		done <- clients.SetClient(ctx, store.ClientBinding{Key: "edge", ServerConfig: store.ClientConfig{LogLevel: "debug"}})
 	}()
 	<-st.entered
 
 	// 写库被阻塞时读到的仍是旧值；此时它是否被缓存决定了最终结果。
-	if got := clients.ClientRuntime(ctx, "edge").LogLevel; got != "info" {
+	if got := clients.ClientRuntime(ctx, "edge").Settings.LogLevel; got != "info" {
 		t.Fatalf("read during write = %q, want info", got)
 	}
 	close(st.release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if got := clients.ClientRuntime(ctx, "edge").LogLevel; got != "debug" {
+	if got := clients.ClientRuntime(ctx, "edge").Settings.LogLevel; got != "debug" {
 		t.Fatalf("stale value survived write: got %q, want debug", got)
 	}
 }

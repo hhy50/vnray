@@ -57,9 +57,8 @@ func (c *Clients) settings(ctx context.Context, clientKey string) (store.ClientC
 	if !found {
 		return store.ClientConfig{}, false, nil
 	}
-	parsed := store.ParseClientConfig(row.ServerConfig)
-	c.cache.put(clientKey, parsed, version)
-	return parsed, true, nil
+	c.cache.put(clientKey, row.ServerConfig, version)
+	return row.ServerConfig, true, nil
 }
 
 // SetClient 新增或全量覆盖客户端注册记录；单列变更使用对应的 Save 方法。
@@ -114,7 +113,7 @@ func (c *Clients) SaveClientReportedConfig(parent context.Context, clientKey, re
 }
 
 // SaveClientServerConfig 更新运维配置，不覆盖并发上报的客户端快照。
-func (c *Clients) SaveClientServerConfig(parent context.Context, clientKey, settings string) error {
+func (c *Clients) SaveClientServerConfig(parent context.Context, clientKey string, settings store.ClientConfig) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	ctx, cancel := queryCtx(parent)
@@ -138,7 +137,7 @@ func (c *Clients) SaveClientServerConfig(parent context.Context, clientKey, sett
 }
 
 // UpdateClientServerConfig 在同一写锁内读取、修改并保存运维配置，保留客户端上报列。
-func (c *Clients) UpdateClientServerConfig(parent context.Context, clientKey string, mutate func(string) (string, error)) error {
+func (c *Clients) UpdateClientServerConfig(parent context.Context, clientKey string, mutate func(store.ClientConfig) (store.ClientConfig, error)) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	ctx, cancel := queryCtx(parent)
@@ -220,23 +219,23 @@ func (c *Clients) pushConfigFor(local protocol.ClientConfig) protocol.PushConfig
 	return push
 }
 
-// ClientRuntime 一次点查取回握手与配置下发要用的全部客户端参数。这三项同源同表，
-// 分开取就是每项各查一次库，而握手处在连接建立路径上；运维配置走缓存。
-func (c *Clients) ClientRuntime(parent context.Context, clientKey string) store.ClientRuntime {
+// ClientRuntime 是握手要用的客户端参数：该客户端自身的运维配置，以及叠加全局继承值
+// 后的待下发快照。两者同源同表，一次点查取回，免得握手路径为每项各查一次库。
+type ClientRuntime struct {
+	Settings store.ClientConfig
+	Push     protocol.PushConfig
+}
+
+// ClientRuntime 一次点查取回握手与配置下发要用的全部客户端参数。运维配置走缓存，
+// 下发的快照由它派生，不再单独查库。
+func (c *Clients) ClientRuntime(parent context.Context, clientKey string) ClientRuntime {
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
-	settings, found, err := c.settings(ctx, clientKey)
+	settings, _, err := c.settings(ctx, clientKey)
 	if err != nil {
 		logging.Warn("access: get client runtime", "client", clientKey, "err", err)
 	}
-	var local protocol.ClientConfig
-	var rt store.ClientRuntime
-	if found {
-		local = protocol.ClientConfig{CustomHosts: settings.CustomHosts, IPMaps: settings.IPMaps}
-		rt.LogLevel, rt.Concurrency = settings.LogLevel, settings.Concurrency
-	}
-	rt.Push = c.pushConfigFor(local)
-	return rt
+	return ClientRuntime{Settings: settings, Push: c.pushConfigFor(settings.ClientConfig)}
 }
 
 // PushClientConfig 串行发送最新分层快照，避免并发保存时旧快照晚到。
@@ -260,7 +259,7 @@ func (c *Clients) PushClientConfigContext(ctx context.Context, client *transport
 			return protocol.PushConfig{}
 		}
 		client.SetClientConcurrency(settings.Concurrency)
-		return c.pushConfigFor(protocol.ClientConfig{CustomHosts: settings.CustomHosts, IPMaps: settings.IPMaps})
+		return c.pushConfigFor(settings.ClientConfig)
 	})
 	if readErr != nil {
 		return readErr

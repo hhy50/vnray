@@ -33,18 +33,21 @@ func WithInitialData(data InitialData) OpenOption {
 	return func(o *openOptions) { o.initial = &data }
 }
 
-type initializationModel struct {
+// InitializationModel 是 vn_initialization 表的 GORM 模型：单行（ID 恒为 1）记已完成的
+// 初始化版本，用于判断是否需要跑迁移。
+type InitializationModel struct {
 	ID      uint `gorm:"primaryKey;autoIncrement:false"`
 	Version int  `gorm:"not null"`
 }
 
-func (initializationModel) TableName() string { return "vn_initialization" }
+// TableName 固定表名，避免 GORM 按类型名复数推断。
+func (InitializationModel) TableName() string { return "vn_initialization" }
 
 func (s *sqlStore) initialize(ctx context.Context, data *InitialData) error {
 	// MySQL DDL 会隐式提交；先完成可重入建表，再开始数据事务。
 	if err := s.db.WithContext(ctx).AutoMigrate(&UserBinding{}, &ClientBinding{}, &AuthKeyModel{},
-		&PluginState{}, &userTrafficModel{}, &ClientTrafficModel{}, &PortMapping{},
-		&serviceSettingsModel{}, &initializationModel{}); err != nil {
+		&PluginState{}, &UserTrafficModel{}, &ClientTrafficModel{}, &PortMapping{},
+		&ServiceSettingsModel{}, &InitializationModel{}); err != nil {
 		return fmt.Errorf("store: migrate tables: %w", err)
 	}
 	if data == nil {
@@ -55,7 +58,7 @@ func (s *sqlStore) initialize(ctx context.Context, data *InitialData) error {
 
 func (s *sqlStore) initializeData(ctx context.Context, data InitialData) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		state := initializationModel{ID: 1}
+		state := InitializationModel{ID: 1}
 		// 插入和锁行都在数据事务内，失败不会留下完成标记。
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state).Error; err != nil {
 			return err
