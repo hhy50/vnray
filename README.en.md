@@ -49,7 +49,7 @@ Architecturally, this may look like installing a V2Ray server inside the client 
 | --- | --- | --- |
 | **Server** | A machine with a public entry point | Accepts user connections, maintains client sessions, routes requests according to bindings, and serves the admin console |
 | **Client** | A private or target network | Connects to the server proactively and accesses services on the local machine or its surrounding network |
-| **User client** | The user's device | Connects to the server with VLESS, VMess, or Shadowsocks |
+| **User client** | The user's device | Uses VLESS, VMess or Shadowsocks via the server, or vnuser for direct access |
 
 ## Core capabilities
 
@@ -58,7 +58,7 @@ Architecturally, this may look like installing a V2Ray server inside the client 
 - **VLESS / VMess / Shadowsocks access** — Connect with standard clients; mux and XUDP are supported.
 - **Port mapping** — Expose a TCP service reachable by the client on a public port, with per-mapping upload/download traffic accounting.
 - **Link encryption** — The tunnel between client and server defaults to ChaCha20-Poly1305 AEAD and can be turned off in the admin console.
-- **User egress rules** — Reject/direct lists are enforced by the server and apply to all inbound protocols.
+- **User egress rules** — The server manages reject and direct lists. For P2P, the egress client enforces a snapshot.
 - **Routing and host mapping** — Client-side direct rules and domain-to-IP mappings, pushed hot from the admin console.
 - **Bandwidth controls** — Limit upload/download bandwidth per user.
 - **Admin console** — Manage users, plugins, keys, and port mappings online, with live logs and user/host monitoring in English and Chinese. Monitoring offers a list, per-user charts and expanded dialogs, with configurable sampling and history retention.
@@ -107,12 +107,37 @@ Open `http://<server-address>:8080`:
 
 For OpenWrt, [`openwrt/`](openwrt/README.md) provides a client package with a LuCI settings page, startup management, and multi-architecture packaging.
 
+### 4. Optional P2P access
+
+`vnuser` runs a loopback SOCKS5 CONNECT proxy. The server authenticates both peers and exchanges their observed UDP addresses and temporary certificate fingerprints. The peers reuse their UDP sockets for QUIC with mutual TLS 1.3 authentication. Each TCP connection opens a yamux stream. Destination addresses and payloads travel directly between peers.
+
+1. Upgrade all three programs. Uncomment `p2p_listen: 0.0.0.0:9000` under `server` in [server.yaml](configs/server.yaml), restart the server and allow that UDP port. Keep client tunnel encryption enabled.
+2. Enable the `vnray-user` plugin on a TCP port such as 9001. Create a `vn-v1` user bound to an online client. Use a fresh random user key and keep it separate from legacy plaintext probes.
+3. Build with `go build -o vnuser ./cmd/user` or use the packaged program. Replace the server address below with the user inbound address.
+
+```bash
+read -rs -p 'vn-v1 user key> ' VNRAY_USER_KEY
+export VNRAY_USER_KEY
+./vnuser --server 127.0.0.1:9001 --listen 127.0.0.1:1080
+```
+
+Once connected, point applications at SOCKS5 on `127.0.0.1:1080` and enable proxy DNS. You can also copy [configs/user.yaml](configs/user.yaml), fill in `key` or keep the environment variable, and run:
+
+```bash
+./vnuser --config configs/user.yaml
+```
+
+`--listen` accepts loopback IPs only. `--server`, `--listen` and `--key` override the config file. The key can be stored in the config file's `key` field or read from `VNRAY_USER_KEY` when omitted. Command-line arguments may be visible in process listings. The program retries after five seconds without switching to relay.
+
+The rendezvous service requires IPv4, the same external IP for each peer's TCP and UDP traffic, and a port-preserving server UDP mapping. Symmetric NAT, blocked UDP and lack of NAT hairpinning can prevent direct access. Peers learn each other's network addresses. Control connections stay open and relevant policy or binding changes revoke the session. The server cannot meter direct bytes. User rate limits, client concurrency limits and `server:self` preclude direct access. See the [protocol notes](docs/PROTOCOL.md).
+
 ## Ports and protocols
 
 | Purpose | Default / configuration | Description |
 | --- | --- | --- |
 | Client tunnel | `9000`, `server.listen` | The port clients connect to proactively; it does not carry user protocol traffic |
 | vnray-user inbound | Set in the plugin page, e.g. `9001` | Separate port for `vn-v1` users; disabled until configured |
+| P2P registration | `server.p2p_listen`, off by default | UDP address discovery |
 | Admin console | `8080`, `admin.listen` | Manage clients, users, plugins, and port mappings |
 | VMess / VLESS / SS inbound | Configured in the admin console | For standard client connections |
 

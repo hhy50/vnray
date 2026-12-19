@@ -16,6 +16,7 @@ import (
 // ruleSet 是用户出站规则的运行时持有者，实现 admin.RuleSettings。
 type ruleSet struct {
 	compiled sync.Map
+	onChange func(string)
 	settings store.Store
 }
 
@@ -107,6 +108,9 @@ func (s *ruleSet) SaveRule(ctx context.Context, name string, r rule.Rule) error 
 		return err
 	}
 	s.compiled.Store(name, c)
+	if s.onChange != nil {
+		s.onChange(name)
+	}
 	return nil
 }
 
@@ -121,5 +125,8 @@ func (s *ruleSet) DeleteRule(ctx context.Context, name string) error {
 		return err
 	}
 	s.compiled.Delete(name)
+	if s.onChange != nil {
+		s.onChange(name)
+	}
 	return nil
 }

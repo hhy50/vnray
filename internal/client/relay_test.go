@@ -13,6 +13,7 @@ import (
 
 	"github.com/hhy50/vnray/internal/acl"
 	"github.com/hhy50/vnray/internal/dispatch"
+	"github.com/hhy50/vnray/internal/metrics"
 	"github.com/hhy50/vnray/internal/pipe"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/tcp"
@@ -422,6 +423,15 @@ func TestClientTunnelUDP(t *testing.T) {
 	}
 	cancel()
 	waitRelay(t, done)
+	// ServeContext 只等待会话协程，异步 UDP 出站也须退出才能采样下一条隧道。
+	active := metrics.GaugeFor(`routine_goroutines{goroutine="core.dispatcher.dispatch"}`)
+	deadline := time.Now().Add(3 * time.Second)
+	for active.Value() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("UDP dispatcher did not exit")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestClientTunnelGoroutineBudget(t *testing.T) {

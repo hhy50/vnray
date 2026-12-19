@@ -33,8 +33,8 @@ type forwardHub struct {
 }
 
 // 用户身份与计数器来自已认证会话，不能在开流时重新绑定到同名的新用户。
-func (h *forwardHub) handleUserStream(ctx context.Context, log *logging.Scoped, user transport.UserMeta, clientName string, stream tcp.Stream) {
-	userKey := user.Key
+func (s *ConnectorService) handleUserStream(info *tcp.SessionInfo, user transport.UserMeta, stream tcp.Stream) {
+	log, clientName := info.Log, info.Name
 	remote := stream.RemoteAddr().String()
 
 	dec := protocol.NewDecoder(stream)
@@ -45,15 +45,19 @@ func (h *forwardHub) handleUserStream(ctx context.Context, log *logging.Scoped, 
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			log.Warn("forward: read user frame failed",
-				"remote", remote, "client", clientName, "user_key", userKey, "err", err)
+				"remote", remote, "client", clientName, "err", err)
 		}
 		return
 	}
 	switch frame.Type {
 	case protocol.Ping:
 		replyHeartbeat(log, remote, enc, frame)
+	case protocol.Punch:
+		if frame.PayloadLen == 0 && frame.Flags == 0 && frame.CloseBody() == nil {
+			s.handlePunch(info, stream)
+		}
 	case protocol.Forward:
-		h.handleForward(ctx, log, user, clientName, stream, frame)
+		s.hub.handleForward(info.Context, log, user, clientName, stream, frame)
 		return
 	default:
 		_ = frame.CloseBody()
@@ -89,7 +93,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 		_ = frame.CloseBody()
 		protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{OK: false, Reason: "bad forward address"})
 		log.Warn("forward: read address failed",
-			"remote", remote, "client", clientName, "user_key", userKey, "err", err)
+			"remote", remote, "client", clientName, "err", err)
 		return
 	}
 	dest := dispatch.Destination{Host: addr.Host, Port: int(addr.Port)}
@@ -97,7 +101,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 		_ = frame.CloseBody()
 		protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{OK: false, Reason: fmt.Sprintf("invalid destination %s", dest)})
 		log.Warn("forward: destination denied",
-			"remote", remote, "client", clientName, "user_key", userKey, "destination", dest.String())
+			"remote", remote, "client", clientName, "destination", dest.String())
 		return
 	}
 	_ = frame.CloseBody()
@@ -112,13 +116,13 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 			protocol.WriteReply(stream, protocol.ForwardResult,
 				protocol.Reply{OK: false, Reason: fmt.Sprintf("destination %s rejected by rule %s", dest, ruleName)})
 			log.Info("forward: destination rejected by rule",
-				"remote", remote, "client", clientName, "user_key", userKey,
+				"remote", remote, "client", clientName,
 				"destination", dest.String(), "rule", ruleName)
 			return
 		case rule.Direct:
 			direct = true
 			log.Debug("forward: destination matches direct list",
-				"remote", remote, "client", clientName, "user_key", userKey,
+				"remote", remote, "client", clientName,
 				"destination", dest.String(), "rule", ruleName)
 		}
 	}
@@ -133,7 +137,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 		}
 		protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{OK: false, Reason: reason})
 		log.Warn(msg,
-			"remote", remote, "client", clientName, "user_key", userKey, "destination", dest.String())
+			"remote", remote, "client", clientName, "destination", dest.String())
 		return
 	}
 
@@ -141,7 +145,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 	if err != nil {
 		protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{OK: false, Reason: err.Error()})
 		log.Warn("forward: open tunnel failed",
-			"remote", remote, "client", clientName, "user_key", userKey, "destination", dest.String(), "err", err)
+			"remote", remote, "client", clientName, "destination", dest.String(), "err", err)
 		return
 	}
 	defer func() { _ = tunnel.Close() }()
@@ -149,7 +153,7 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 	protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{OK: true})
 	_ = stream.SetDeadline(time.Time{})
 	log.Info("forward: tunnel established",
-		"remote", remote, "client", clientName, "user_key", userKey, "destination", dest.String())
+		"remote", remote, "client", clientName, "destination", dest.String())
 	// 用户限速与统计：上行限用户侧 reader（用户发多快），下行限客户端侧 reader
 	// （客户端送多快）；字节按 user_key 与 client 两个维度各记一份。后台改限速即时
 	// 生效（桶是活的，泵拿的是指针）。
@@ -164,5 +168,5 @@ func (h *forwardHub) handleForward(ctx context.Context, log *logging.Scoped, use
 	}
 	transport.ProxyBidirectional(stream, tunnel, "core.forward.pump", o)
 	log.Info("forward: tunnel closed",
-		"remote", remote, "client", clientName, "user_key", userKey, "destination", dest.String())
+		"remote", remote, "client", clientName, "destination", dest.String())
 }

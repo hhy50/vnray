@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/store"
@@ -35,10 +36,11 @@ type userCacheEntry struct {
 // Users 是用户绑定表的访问服务：写直达持久层并在成功后发布事件，
 // 凭据点查走短 TTL 缓存。
 type Users struct {
-	store   store.Store
-	events  eventbus.Bus[eventbus.UserEvent]
-	cache   *lruCache[userCacheEntry]
-	writeMu sync.Mutex
+	store       store.Store
+	events      eventbus.Bus[eventbus.UserEvent]
+	cache       *lruCache[userCacheEntry]
+	writeMu     sync.Mutex
+	controlKeys map[authkey.ID]authkey.Key
 }
 
 // NewUsers 打开用户绑定访问服务；存储打不开由调用方在装配期处理。
@@ -135,6 +137,9 @@ func (u *Users) writeLocked(ctx context.Context, b store.UserBinding) error {
 	if !b.Status.Valid() {
 		return fmt.Errorf("access: binding status must be 0 or 1, got %d", int(b.Status))
 	}
+	if b.Protocol == store.ProtocolVNV1 {
+		u.controlKeys = nil
+	}
 	if err := u.store.SetUser(ctx, b); err != nil {
 		u.cache.invalidate(userCacheKey(b.Protocol, b.Key))
 		return err
@@ -151,6 +156,9 @@ func (u *Users) DeleteUser(parent context.Context, p store.Protocol, key string)
 	defer u.writeMu.Unlock()
 	ctx, cancel := queryCtx(parent)
 	defer cancel()
+	if p == store.ProtocolVNV1 {
+		u.controlKeys = nil
+	}
 	deleted, err := u.store.DeleteUser(ctx, p, key)
 	u.cache.invalidate(userCacheKey(p, key))
 	if err != nil {
@@ -170,3 +178,27 @@ func (u *Users) DeleteUser(parent context.Context, p store.Protocol, key string)
 
 // userCacheKey 把 (Protocol, Key) 拼成缓存索引键；NUL 分隔避免拼接歧义。
 func userCacheKey(p store.Protocol, key string) string { return string(p) + "\x00" + key }
+
+// LookupControlKey 按公开标识查询启用的 vn-v1 控制连接密钥。
+func (u *Users) LookupControlKey(ctx context.Context, id authkey.ID) (authkey.Key, error) {
+	u.writeMu.Lock()
+	defer u.writeMu.Unlock()
+	if u.controlKeys == nil {
+		rows, err := u.ListUsers(ctx)
+		if err != nil {
+			return authkey.Key{}, err
+		}
+		u.controlKeys = make(map[authkey.ID]authkey.Key)
+		for _, row := range rows {
+			if row.Protocol == store.ProtocolVNV1 && row.Status == store.UserEnabled && row.Key != "" {
+				key := authkey.UserKey(row.Key)
+				u.controlKeys[key.ID()] = key
+			}
+		}
+	}
+	key, ok := u.controlKeys[id]
+	if !ok {
+		return authkey.Key{}, errTransportKeyNotRegistered
+	}
+	return key, nil
+}

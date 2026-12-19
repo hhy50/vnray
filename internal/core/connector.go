@@ -27,6 +27,7 @@ type ConnectorService struct {
 	authKey             string
 	transportEncryption atomic.Bool
 	hub                 *forwardHub
+	punch               *punchBroker
 	// heartbeat 是当前心跳策略，运行期可经 ApplyHeartbeat 热改；heartbeatReload 唤醒调度协程。
 	heartbeat       atomic.Pointer[HeartbeatOptions]
 	heartbeatReload chan struct{}
@@ -180,6 +181,6 @@ func (s *ConnectorService) onStreamOpen(info *tcp.SessionInfo, stream tcp.Stream
 	// 出站规则按其中记下的规则名判定。
 	meta, _ := info.Meta.(transport.UserMeta)
 	defer meta.Stats.OpenStream().CloseStream()
-	s.hub.handleUserStream(info.Context, info.Log, meta, info.Name, stream)
+	s.handleUserStream(info, meta, stream)
 	return nil
 }

@@ -51,6 +51,10 @@ const (
 	ConfigReport Type = 15
 	// ConfigReportResult 是配置上报应答，携带服务端全量配置。
 	ConfigReportResult Type = 16
+	// Punch 是直连申请或 UDP 登记指令。
+	Punch Type = 17
+	// PunchResult 交换对端地址与临时证书指纹，或返回拒绝原因。
+	PunchResult Type = 18
 )
 
 // header 是固定头的内存视图（10 字节：魔数2+类型2+标志1+保留3+载荷长2）。
@@ -74,7 +78,7 @@ func protocolError(format string, args ...any) error {
 // validType 判断类型是否为已定义的枚举。
 func validType(t Type) bool {
 	switch t {
-	case Ping, Pong, AuthResult, Forward, ForwardResult, Tunnel, TunnelResult, UserAuth, PortMap, ConfigPush, ConfigReport, ConfigReportResult:
+	case Ping, Pong, AuthResult, Forward, ForwardResult, Tunnel, TunnelResult, UserAuth, PortMap, ConfigPush, ConfigReport, ConfigReportResult, Punch, PunchResult:
 		return true
 	default:
 		return false

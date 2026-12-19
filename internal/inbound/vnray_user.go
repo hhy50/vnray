@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,9 +12,11 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/access"
+	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/plugin"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
+	"github.com/hhy50/vnray/internal/secure"
 	"github.com/hhy50/vnray/internal/store"
 	"github.com/hhy50/vnray/internal/tcp"
 	"github.com/hhy50/vnray/internal/traffic"
@@ -99,6 +102,9 @@ func (l *vnrayUserListener) Handshake(session tcp.Session) (tcp.SessionInfo, err
 	if p.bindings == nil {
 		return rejectUserAuth(stream, "user access is not enabled")
 	}
+	if conn, ok := tcp.Connection(session).(*secure.Conn); ok && conn.KeyID() != authkey.UserKey(req.Key).ID() {
+		return rejectUserAuth(stream, "user identity mismatch")
+	}
 	u, ok := p.bindings.LookupUser(p.runtime.Context(), store.ProtocolVNV1, req.Key)
 	if !ok {
 		return rejectUserAuth(stream, "user key is not registered")
@@ -120,7 +126,7 @@ func (l *vnrayUserListener) Handshake(session tcp.Session) (tcp.SessionInfo, err
 	}
 	protocol.WriteReply(stream, protocol.AuthResult, reply)
 	return tcp.SessionInfo{Session: session, Remote: session.RemoteAddr().String(), Kind: tcp.KindUser,
-		Name: u.Client, Log: userLog(u, ""),
+		Name: u.Client, Log: userLog(u, "***"),
 		Meta: transport.UserMeta{Key: req.Key, Name: u.Name, Rule: u.Config.Rule, Info: req.Info,
 			Stats: p.traffic.UserStats(store.ProtocolVNV1, req.Key)}}, nil
 }
@@ -255,7 +261,7 @@ func (p *VNRayUserPlugin) prepare(port int) (*tcp.Server, net.Listener, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("plugin: vnray-user listen %s: %w", addr, err)
 	}
-	server := tcp.NewServer(addr, p.listener, tcp.WithSessionConfig(p.cfg))
+	server := tcp.NewServer(addr, p.listener, tcp.WithSessionConfig(p.cfg), tcp.WithConnectionHandshake(p.upgradeUser))
 	return server, ln, nil
 }
 
@@ -334,4 +340,31 @@ func (p *VNRayUserPlugin) Drain(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+type userConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+// Read 保留协议识别阶段预读的数据。
+func (c *userConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+func (p *VNRayUserPlugin) upgradeUser(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	if err := raw.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return nil, err
+	}
+	conn := &userConn{Conn: raw, reader: bufio.NewReader(raw)}
+	first, err := conn.reader.Peek(1)
+	if err != nil {
+		return nil, err
+	}
+	// 老用户直接发送版本为 0 的 yamux 帧，保留预读的字节。
+	if first[0] == 0 {
+		return conn, raw.SetReadDeadline(time.Time{})
+	}
+	if p.bindings == nil {
+		return nil, secure.ErrHandshake
+	}
+	return secure.Server(ctx, conn, p.bindings.LookupControlKey, true)
 }

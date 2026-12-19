@@ -1,20 +1,25 @@
+// Package userclient 连接 vnray-user 并提供中转和 P2P 转发会话。
 package userclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"time"
 
+	"github.com/hhy50/vnray/internal/authkey"
+	"github.com/hhy50/vnray/internal/p2p"
 	"github.com/hhy50/vnray/internal/protocol"
+	"github.com/hhy50/vnray/internal/routine"
+	"github.com/hhy50/vnray/internal/secure"
 	"github.com/hhy50/vnray/internal/tcp"
 )
 
-// DialTimeout 是连接建立（TCP + 认证握手）的超时；服务端各阶段认证超时为 5s。
+// DialTimeout 是拨号及单次请求握手的超时。
 const DialTimeout = 5 * time.Second
 
-// AuthError 表示 UserAuth 被拒绝：Reply 是服务端应答（含原因与回带的客户端配置），
-// 此时会话已关闭。
+// AuthError 表示 UserAuth 被拒绝。
 type AuthError struct {
 	Reply protocol.Reply
 }
@@ -23,16 +28,13 @@ func (e *AuthError) Error() string {
 	return fmt.Sprintf("user auth rejected: %s", e.Reply.Reason)
 }
 
-// Client 是一条 UserAuth 已认证的用户多路复用会话。
+// Client 是一条已认证的用户多路复用会话。
 type Client struct {
-	conn    net.Conn
 	session tcp.Session
+	control tcp.Session
 }
 
-// Dial 拨入 vnray-user 独立端口并以 user_key 完成 UserAuth 认证。req 可携带用户自报信息；
-// cfg 为多路复用会话配置，必须与服务端一致（keepalive 尤其要两端对称），nil 用
-// 默认值；muxer 选择多路复用后端，nil 用 tcp.DefaultMuxer，必须与服务端一致。
-// 认证被拒绝时返回 *AuthError。
+// Dial 以兼容模式连接 vnray-user 独立端口，经服务端转发。
 func Dial(addr string, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, muxer tcp.Muxer) (*Client, error) {
 	conn, err := net.DialTimeout("tcp", addr, DialTimeout)
 	if err != nil {
@@ -44,100 +46,177 @@ func Dial(addr string, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, mux
 	if cfg == nil {
 		cfg = tcp.DefaultSessionConfig()
 	}
+	return authenticate(context.Background(), conn, req, cfg, muxer)
+}
+
+// DialDirect 经加密控制连接申请打洞，返回直连绑定客户端的 yamux 会话。
+func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) (*Client, error) {
+	if req.Key == "" {
+		return nil, errors.New("userclient: missing user key")
+	}
+	dialer := net.Dialer{Timeout: DialTimeout}
+	raw, err := dialer.DialContext(ctx, "tcp4", addr)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := secure.Client(ctx, raw, authkey.UserKey(req.Key))
+	if err != nil {
+		return nil, err
+	}
+	if !conn.Encrypted() {
+		_ = conn.Close()
+		return nil, errors.New("userclient: encrypted control required")
+	}
+	control, err := authenticate(ctx, conn, req, tcp.DefaultSessionConfig(), tcp.YamuxMuxer())
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, p2p.Timeout)
+	defer cancel()
+	ready := false
+	defer func() {
+		if !ready {
+			_ = control.Close()
+		}
+	}()
+	signal, err := tcp.OpenStreamContext(ctx, control.session)
+	if err != nil {
+		return nil, err
+	}
+	deadline, _ := ctx.Deadline()
+	if err := signal.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	stop := cancelStream(ctx, signal)
+	peer, err := p2p.Dial(ctx, signal)
+	stop()
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = peer.Close()
+		return nil, err
+	}
+	c := &Client{session: peer, control: control.session}
+	ready = true
+	return c, nil
+}
+
+func authenticate(ctx context.Context, conn net.Conn, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, muxer tcp.Muxer) (*Client, error) {
 	session, err := muxer.Client(conn, cfg)
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("userclient: %s client: %w", muxer.Name(), err)
 	}
-	c := &Client{conn: conn, session: session}
-
-	// 认证握手独占一条流，限时 5s，完成后关流（认证是一次性的）。
-	auth, err := session.OpenStream()
+	c := &Client{session: session}
+	frame, err := protocol.NewUserAuthFrame(req)
 	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: open auth stream: %w", err)
+		_ = c.Close()
+		return nil, err
 	}
-	if err := auth.SetDeadline(time.Now().Add(DialTimeout)); err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: set auth deadline: %w", err)
-	}
-	uaf, err := protocol.NewUserAuthFrame(req)
+	auth, err := c.request(ctx, frame, protocol.AuthResult)
 	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: build user auth frame: %w", err)
+		_ = c.Close()
+		return nil, err
 	}
-	if err := protocol.NewEncoder(auth).WriteFrame(uaf); err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: write user auth: %w", err)
-	}
-	af, err := protocol.NewDecoder(auth).ReadFrame()
-	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: read auth result: %w", err)
-	}
-	afb, err := protocol.ReadPayload(af)
-	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: read auth payload: %w", err)
-	}
-	reply, err := protocol.ParseReply(afb)
-	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("userclient: parse auth reply: %w", err)
-	}
-	if !reply.OK {
-		c.Close()
-		return nil, &AuthError{Reply: reply}
-	}
+	_ = auth.Close()
 	return c, nil
 }
 
-// Forward 开一条 Forward 隧道到 dest；成功后该流承载裸字节（先写请求、再读响应）。
-// 被拒绝（ACL、客户端离线等）时关闭流并返回带原因的 error。
+// Forward 打开到 dest 的 TCP 转发流。
 func (c *Client) Forward(dest protocol.Address) (net.Conn, error) {
-	fwd, err := c.session.OpenStream()
-	if err != nil {
-		return nil, fmt.Errorf("userclient: open forward stream: %w", err)
-	}
-	ff, err := protocol.NewForwardFrame(dest)
-	if err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: build forward frame: %w", err)
-	}
-	if err := protocol.NewEncoder(fwd).WriteFrame(ff); err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: write forward frame: %w", err)
-	}
-	f, err := protocol.NewDecoder(fwd).ReadFrame()
-	if err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: read forward result: %w", err)
-	}
-	fb, err := protocol.ReadPayload(f)
-	if err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: read forward payload: %w", err)
-	}
-	reply, err := protocol.ParseReply(fb)
-	if err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: parse forward reply: %w", err)
-	}
-	if err := f.CloseBody(); err != nil {
-		_ = fwd.Close()
-		return nil, fmt.Errorf("userclient: forward reply crc: %w", err)
-	}
-	if !reply.OK {
-		_ = fwd.Close()
-		return nil, errors.New("userclient: forward denied: " + reply.Reason)
-	}
-	return fwd, nil
+	return c.ForwardContext(context.Background(), dest)
 }
 
-// Close 关闭用户会话与底层连接。
-func (c *Client) Close() error {
-	if c.session != nil {
-		_ = c.session.Close()
+// ForwardContext 在握手阶段支持取消，成功后的流由调用者关闭。
+func (c *Client) ForwardContext(ctx context.Context, dest protocol.Address) (net.Conn, error) {
+	frame, err := protocol.NewForwardFrame(dest)
+	if err != nil {
+		return nil, err
 	}
-	return c.conn.Close()
+	return c.request(ctx, frame, protocol.ForwardResult)
+}
+
+func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protocol.Type) (tcp.Stream, error) {
+	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
+	defer cancel()
+	stream, err := tcp.OpenStreamContext(ctx, c.session)
+	if err != nil {
+		return nil, fmt.Errorf("userclient: open stream: %w", err)
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			_ = stream.Close()
+		}
+	}()
+	deadline, _ := ctx.Deadline()
+	if err := stream.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	stop := cancelStream(ctx, stream)
+	reply, err := exchange(stream, frame, want)
+	stop()
+	if err != nil {
+		return nil, fmt.Errorf("userclient: request: %w", err)
+	}
+	if !reply.OK {
+		if want == protocol.AuthResult {
+			return nil, &AuthError{Reply: reply}
+		}
+		return nil, errors.New("userclient: forward denied: " + reply.Reason)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := stream.SetDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	ready = true
+	return stream, nil
+}
+
+func exchange(stream tcp.Stream, frame *protocol.Frame, want protocol.Type) (protocol.Reply, error) {
+	if err := protocol.NewEncoder(stream).WriteFrame(frame); err != nil {
+		return protocol.Reply{}, err
+	}
+	response, err := protocol.NewDecoder(stream).ReadFrame()
+	if err != nil {
+		return protocol.Reply{}, err
+	}
+	if response.Type != want {
+		return protocol.Reply{}, fmt.Errorf("%w: unexpected reply %d", protocol.ErrProtocol, response.Type)
+	}
+	payload, err := protocol.ReadPayload(response)
+	if err != nil {
+		return protocol.Reply{}, err
+	}
+	return protocol.ParseReply(payload)
+}
+
+func cancelStream(ctx context.Context, stream tcp.Stream) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		routine.Go("userclient.stream.cancel", func() {
+			defer close(done)
+			_ = stream.SetDeadline(time.Now())
+		})
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
+
+// Done 在数据会话关闭时收到通知。
+func (c *Client) Done() <-chan struct{} { return c.session.CloseChan() }
+
+// Close 幂等关闭数据和控制会话，并等待控制监听退出。
+func (c *Client) Close() error {
+	err := c.session.Close()
+	if c.control != nil {
+		_ = c.control.Close()
+	}
+	return err
 }

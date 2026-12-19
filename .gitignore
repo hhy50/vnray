@@ -17,6 +17,8 @@
 .workbuddy/
 .workbuddy-ai/
 docs/*
+!docs/PROTOCOL.md
+!docs/adr/
 logs/
 log/
 data/

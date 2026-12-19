@@ -150,11 +150,12 @@ jobs:
           # 版本号是 cmd/client/version.go 里的常量，发布前手改，构建不注入。
           go build -trimpath -ldflags "-s -w" -o "vnserver${SUFFIX}" ./cmd/server
           go build -trimpath -ldflags "-s -w" -o "vnclient${SUFFIX}" ./cmd/client
+          go build -trimpath -ldflags "-s -w" -o "vnuser${SUFFIX}" ./cmd/user
 
           NAME="vnray_${VERSION}_${GOOS}_${GOARCH}"
           STAGE="stage/${NAME}"
           mkdir -p "$STAGE" dist
-          mv "vnserver${SUFFIX}" "vnclient${SUFFIX}" "$STAGE/"
+          mv "vnserver${SUFFIX}" "vnclient${SUFFIX}" "vnuser${SUFFIX}" "$STAGE/"
           cp -r configs "$STAGE/"
 
           # 仓库已把 zh-CN 并回 README.md、英文版改名 README.en.md，写死文件名会再漏一次。

@@ -1,0 +1,11 @@
+# vnray user client configuration
+# Usage: ./vnuser --config configs/user.yaml
+
+# vnray-user server TCP address.
+server: 127.0.0.1:9001
+
+# vn-v1 user key; when empty, read from VNRAY_USER_KEY.
+key: ""
+
+# Local SOCKS5 listen address; loopback IP only.
+listen: 127.0.0.1:1080

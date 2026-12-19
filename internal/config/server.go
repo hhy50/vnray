@@ -152,8 +152,9 @@ func (f StorageConfig) Validate() error {
 // ServerOptions 是挂在 server 键下的接入配置：监听地址与握手认证。
 // 其余配置段（admin/storage/heartbeat/log 等）与 server 同级。
 type ServerOptions struct {
-	Listen string `yaml:"listen"`
-	Auth   Auth   `yaml:"auth"`
+	Listen    string `yaml:"listen"`
+	P2PListen string `yaml:"p2p_listen"`
+	Auth      Auth   `yaml:"auth"`
 }
 
 // DefaultServerProxyRouting 返回本机出口的缺省路由：direct 直连 + reject 兜底，无规则。
@@ -211,6 +212,11 @@ func DefaultServer() Server {
 func (s Server) Validate() error {
 	if err := validateAddress("server.listen", s.Server.Listen); err != nil {
 		return err
+	}
+	if s.Server.P2PListen != "" {
+		if err := validateAddress("server.p2p_listen", s.Server.P2PListen); err != nil {
+			return err
+		}
 	}
 	if err := s.Admin.Validate(); err != nil {
 		return err

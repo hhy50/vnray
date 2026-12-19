@@ -52,6 +52,7 @@ const maxFramePayload = 32 * 1024
 // Client 主动连接服务端，接收服务端发起的流并在本地代理分发。
 type Client struct {
 	session            tcp.Session
+	encrypted          bool
 	dispatcher         dispatch.Dispatcher
 	direct             dispatch.Dispatcher
 	onConfig           func(protocol.PushConfig)
@@ -107,7 +108,11 @@ func DialContext(ctx context.Context, addr string, dispatcher dispatch.Dispatche
 	if reportInfo == nil {
 		reportInfo = func() protocol.ClientInfo { return opts.Info }
 	}
-	c := &Client{session: session, dispatcher: dispatcher, direct: opts.Direct, onConfig: opts.OnConfig, reportInfo: reportInfo}
+	c := &Client{
+		session: session, encrypted: conn.Encrypted(),
+		dispatcher: dispatcher, direct: opts.Direct,
+		onConfig: opts.OnConfig, reportInfo: reportInfo,
+	}
 	err = c.reportConfig()
 	finish()
 	watcher.Wait()
@@ -261,6 +266,12 @@ func (c *Client) handleStream(ctx context.Context, stream tcp.Stream) {
 	}
 	if first.Type == protocol.Tunnel {
 		c.handleTunnel(ctx, stream, first)
+		return
+	}
+	if first.Type == protocol.Punch && c.encrypted {
+		if err := c.handlePunch(ctx, stream, first); err != nil && ctx.Err() == nil {
+			logging.Warn("client: p2p failed", "err", err)
+		}
 		return
 	}
 	if first.Type == protocol.PortMap {

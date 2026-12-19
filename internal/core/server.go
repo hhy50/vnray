@@ -221,6 +221,11 @@ func initServerApp(appctx context.Context, cfg *config.Server) (*serverApp, erro
 		return nil, err
 	}
 	services := []extension.Service{traffic.NewService(meter, st), svc, plugins, portmaps, monitoring}
+	if cfg.Server.P2PListen != "" {
+		svc.punch = &punchBroker{addr: cfg.Server.P2PListen, users: users}
+		svc.punch.watch(clients, rules)
+		services = append([]extension.Service{svc.punch}, services...)
+	}
 	if cfg.Diagnostics.PprofListen != "" {
 		services = append(services, newPprofService(cfg.Diagnostics.PprofListen))
 	}

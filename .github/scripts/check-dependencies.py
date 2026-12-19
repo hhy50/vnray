@@ -19,11 +19,11 @@ allowed = {
         "internal/concurrency", "internal/dispatch", "internal/logging",
         "internal/protocol", "internal/routine", "internal/stats", "internal/tcp",
     },
-    "internal/ratelimit": {"internal/concurrency", "internal/stats"},
+    "internal/ratelimit": {"internal/concurrency", "internal/identity", "internal/stats"},
     "internal/store": {"internal/logging", "internal/protocol"},
     "internal/plugin": {
-        "internal/config", "internal/routine", "internal/store",
-        "internal/tcp", "internal/traffic",
+        "internal/config", "internal/eventbus", "internal/routine",
+        "internal/store", "internal/tcp", "internal/traffic",
     },
 }
 forbidden = {

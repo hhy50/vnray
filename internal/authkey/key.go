@@ -39,3 +39,8 @@ func Parse(value string) (Key, error) {
 func (k Key) ID() ID {
 	return sha256.Sum256(append([]byte("vnray transport key id v1\x00"), k[:]...))
 }
+
+// UserKey 从 vn-v1 的随机用户凭据派生独立的控制连接密钥。
+func UserKey(secret string) Key {
+	return sha256.Sum256([]byte("vnray user control v1\x00" + secret))
+}
