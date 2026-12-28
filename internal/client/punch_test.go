@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -33,7 +34,8 @@ func TestPeerOnlyAcceptsForward(t *testing.T) {
 		{"portmap", protocol.PortMap, 0},
 		{"tunnel", protocol.Tunnel, 0},
 		{"config", protocol.ConfigPush, 0},
-		{"udp", protocol.Forward, protocol.FlagUDP},
+		{"unknown", protocol.Forward, 0x02},
+		{"udp_unknown", protocol.Forward, protocol.FlagUDP | 0x02},
 		{"crc", protocol.Forward, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,5 +92,56 @@ func TestPeerDirectStillUsesACL(t *testing.T) {
 	body, err := protocol.ReadPayload(reply)
 	if err != nil || reply.Type != protocol.ForwardResult || !bytes.Contains(body, []byte("acl:")) {
 		t.Fatalf("missing ACL rejection: %q %v", body, err)
+	}
+}
+
+func TestPeerUDP(t *testing.T) {
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	socket.SetDeadline(time.Now().Add(4 * time.Second))
+	c := Client{dispatcher: dispatch.NewDefaultDispatcher(nil, "direct", dispatch.NewDirectOutbound("direct"))}
+	out, in := newTestRelayStreams(t)
+	defer out.Close()
+	go c.peerForward(t.Context(), in, nil)
+	frame, err := protocol.NewForwardFrame(protocol.Address{Host: "127.0.0.1", Port: socket.LocalAddr().(*net.UDPAddr).AddrPort().Port()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame.Flags = protocol.FlagUDP
+	if err = protocol.NewEncoder(out).WriteFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := protocol.NewDecoder(out).ReadFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := protocol.ReadPayload(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := protocol.ParseReply(payload)
+	if err != nil || reply.Type != protocol.ForwardResult || !result.OK {
+		t.Fatalf("reply=%+v err=%v", result, err)
+	}
+	p := protocol.NewDatagramConn(out)
+	for _, want := range []string{"first", "second datagram"} {
+		if err = p.WritePacket([]byte(want)); err != nil {
+			t.Fatal(err)
+		}
+		var buf [128]byte
+		n, src, err := socket.ReadFromUDP(buf[:])
+		if err != nil || string(buf[:n]) != want {
+			t.Fatalf("received %q err=%v", buf[:n], err)
+		}
+		if _, err = socket.WriteToUDP(buf[:n], src); err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.ReadPacket()
+		if err != nil || string(got) != want {
+			t.Fatalf("reply %q err=%v", got, err)
+		}
 	}
 }

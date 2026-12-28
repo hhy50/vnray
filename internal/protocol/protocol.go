@@ -94,7 +94,7 @@ type header struct {
 	PayloadLen uint32 // 线路上是 2 字节字段
 }
 
-// 标志位：语义按位定义，只增不改。目前仅 UDP 隧道使用；其余帧恒为 0。
+// 标志位：语义按位定义，只增不改。目前仅 UDP 隧道和 P2P Forward 使用；其余帧恒为 0。
 const FlagUDP byte = 0x01
 
 // encode 把固定头写入 b（len(b) 必须 == headerLen）。
@@ -123,7 +123,7 @@ func decodeHeader(b []byte) (header, error) {
 type Frame struct {
 	// Type 是消息类型。
 	Type Type
-	// Flags 是从固定头带来的标志位（见 Flag*）。仅 Tunnel 帧目前会带 FlagUDP。
+	// Flags 是从固定头带来的标志位（见 Flag*）。Tunnel 和 P2P Forward 可带 FlagUDP。
 	Flags byte
 	// PayloadLen 是载荷字节数；线路上是 2 字节字段，因此单帧上限 65535。
 	PayloadLen uint32

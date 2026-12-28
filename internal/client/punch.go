@@ -70,7 +70,7 @@ func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rul
 		return
 	}
 	frame, err := protocol.NewDecoder(stream).ReadFrame()
-	if err != nil || frame.Type != protocol.Forward || frame.Flags != 0 {
+	if err != nil || frame.Type != protocol.Forward || frame.Flags & ^protocol.FlagUDP != 0 {
 		return
 	}
 	addr, err := protocol.ReadAddress(frame.Body)
@@ -78,6 +78,9 @@ func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rul
 		return
 	}
 	dest := dispatch.Destination{Host: addr.Host, Port: int(addr.Port)}
+	if frame.Flags == protocol.FlagUDP {
+		dest.Network = "udp"
+	}
 	verdict := policy.Verdict(dest.Host)
 	if !dest.IsValid() || verdict == rule.Reject {
 		protocol.WriteReply(stream, protocol.ForwardResult, protocol.Reply{Reason: "destination rejected"})
@@ -99,5 +102,5 @@ func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rul
 	if err != nil || protocol.NewEncoder(stream).WriteFrame(reply) != nil || stream.SetDeadline(time.Time{}) != nil {
 		return
 	}
-	relayStream(ctx, stream, outbound, false)
+	relayStream(ctx, stream, outbound, dest.Network == "udp")
 }

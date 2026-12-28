@@ -137,6 +137,31 @@ func (c *Client) ForwardContext(ctx context.Context, dest protocol.Address) (net
 	return c.request(ctx, frame, protocol.ForwardResult)
 }
 
+// ForwardUDP opens a framed datagram stream on a direct session.
+func (c *Client) ForwardUDP(ctx context.Context, dest protocol.Address) (protocol.DatagramConn, error) {
+	if c.control == nil {
+		return nil, errors.New("UDP requires P2P")
+	}
+	frame, err := protocol.NewForwardFrame(dest)
+	if err != nil {
+		return nil, err
+	}
+	frame.Flags = protocol.FlagUDP
+	stream, err := c.request(ctx, frame, protocol.ForwardResult)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.NewDatagramConn(packetStream{stream}), nil
+}
+
+type packetStream struct{ tcp.Stream }
+
+func (p packetStream) Close() error {
+	// yamux Close only sends FIN. Also release a pending packet read on idle expiry.
+	_ = p.SetDeadline(time.Now())
+	return p.Stream.Close()
+}
+
 func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protocol.Type) (tcp.Stream, error) {
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()

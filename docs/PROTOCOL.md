@@ -21,7 +21,7 @@
 4. 服务端在各自的控制流上发送 PunchResult，含对端的 `peer`（IPv4:port）、`fingerprint` 和双方共享的本次互探 `token`。登记令牌随撮合结束失效。
 5. 双方复用原 UDP 套接字，每 100 ms 发送单字节角色标记和 32 字节互探令牌。vnclient 发 1 并接受 QUIC。vnuser 发 0，最多等待 400 ms，收到同 IP 且令牌匹配的 1 时使用实际来源端口，否则尝试登记端口。探测只用于选择地址。
 6. vnuser 拨入 QUIC，ALPN 为 `vnray-p2p/1`。双方通过 TLS 1.3 证明持有与指纹匹配的证书私钥。用户打开一条双向流，写入字节 1，客户端校验后回写 1。登记和建连总预算为 10 秒。
-7. 用户在这条流上运行 yamux Client，内网客户端运行 yamux Server。每个目标使用独立的 Forward（8）流，载荷仅含地址块，客户端回 ForwardResult（9）。成功后双向传输 TCP 字节。客户端仅接受 flags 为 0 的 Forward，按名单判定后走本地分发器和 ACL。
+7. 用户在这条流上运行 yamux Client，内网客户端运行 yamux Server。每个目标使用独立的 Forward（8）流，载荷仅含地址块，客户端回 ForwardResult（9）。客户端按名单判定后走本地分发器和 ACL。flags 为 0 时双向传输 TCP 字节，flags 为 FlagUDP（0x01）时双向传输以 2 字节大端长度分帧的 UDP 数据报。其他标志组合一律拒绝。此扩展仅用于 P2P Forward。
 
 ## 收尾与限制
 
