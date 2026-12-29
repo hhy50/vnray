@@ -1,3 +1,4 @@
+// Package user 提供基于 P2P 直连的用户侧会话服务。
 package user
 
 import (
