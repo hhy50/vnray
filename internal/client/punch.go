@@ -65,7 +65,7 @@ func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *prot
 
 // 用户流不能复用服务端控制流的分派入口，尤其不能接收 PortMap 和 ConfigPush。
 func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rule.Compiled) {
-	defer stream.Close()
+	defer tcp.ReleaseStream(stream)
 	if err := stream.SetDeadline(time.Now().Add(AuthTimeout)); err != nil {
 		return
 	}

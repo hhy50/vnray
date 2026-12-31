@@ -102,14 +102,14 @@ OpenWrt 可使用 [`openwrt/`](openwrt/README.md) 的客户端插件（LuCI 配�
 
 ### 4. 可选的 P2P 直连
 
-`vnuser` 在本机提供 SOCKS5 CONNECT 代理。双方在同一个 UDP 套接字上完成地址登记、打洞和 QUIC 握手。每个本地连接对应一条 yamux 流，目标地址和业务数据由两端直接加密传输。
+`vnuser` 在本机提供 SOCKS5 CONNECT 代理。vnray 控制流交换本次连接的 Peer ID 和候选地址，双方通过 go-libp2p 复用 UDP 端口完成登记、同时打洞和 QUIC 握手。每个本地连接独占一条原生 QUIC 双向流，目标地址和业务数据由两端直接加密传输。vnclient 和 vnuser 需要配套升级。
 
 ```text
 vnuser ─── 加密控制 ──▶ vnserver ◀── 加密控制 ─── vnclient
-   └────────── UDP / QUIC (TLS 1.3) / yamux ──────┘  └── TCP ──▶ 目标
+   └────────── UDP / QUIC (TLS 1.3) 多路复用 ──────┘  └── TCP ──▶ 目标
 ```
 
-1. 升级三端，在 [server.yaml](configs/server.yaml) 的 `server` 下取消 `p2p_listen: 0.0.0.0:9000` 的注释并重启。放行该 UDP 端口，保留客户端隧道的 TCP 端口和传输加密。
+1. 服务端须支持 Peer ID 撮合。确认 [server.yaml](configs/server.yaml) 的 `server.p2p_listen` 已配置，例如 `0.0.0.0:9000`，修改后重启。放行该 UDP 端口，保留客户端隧道的 TCP 端口和传输加密。
 2. 管理台启用 `vnray-user` 插件，例如 TCP 9001。创建 `vn-v1` 用户，绑定在线的内网客户端，保存自动生成的随机用户密钥。请使用独立的用户密钥，避免与旧版明文探针共用。
 3. 在用户设备运行下面的命令。源码可用 `go build -o vnuser ./cmd/user` 构建。将示例的 `127.0.0.1:9001` 换成服务端的用户入站地址。
 

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
+
 	"github.com/hhy50/vnray/internal/access"
 	"github.com/hhy50/vnray/internal/eventbus"
 	"github.com/hhy50/vnray/internal/logging"
@@ -213,6 +215,8 @@ func (s *ConnectorService) handlePunch(info *tcp.SessionInfo, user tcp.Stream) {
 func (b *punchBroker) exchange(ctx context.Context, user, client tcp.Stream, policy rule.Rule) error {
 	streams := []tcp.Stream{user, client}
 	var results [2]protocol.PunchMessage
+	var local [2][]string
+	var ips [2]netip.Addr
 	var mapped [2]chan netip.AddrPort
 	for i, stream := range streams {
 		addr, err := netip.ParseAddrPort(stream.RemoteAddr().String())
@@ -236,15 +240,26 @@ func (b *punchBroker) exchange(ctx context.Context, user, client tcp.Stream, pol
 	rand.Read(probe)
 	for i, stream := range streams {
 		msg, err := protocol.ReadPunch(stream, protocol.Punch)
-		if err != nil || len(msg.Fingerprint) != sha256.Size {
-			return errors.New("missing peer fingerprint")
+		if err != nil || len(msg.PeerID) > 128 {
+			return errors.New("invalid punch identity")
+		}
+		id, err := peer.Decode(msg.PeerID)
+		if err != nil || (i == 1 && results[1].PeerID == id.String()) {
+			return errors.New("invalid punch peer ID")
 		}
 		select {
 		case addr := <-mapped[i]:
-			results[1-i] = protocol.PunchMessage{Peer: addr.String(), Fingerprint: msg.Fingerprint, Token: probe}
+			ips[i] = addr.Addr()
+			if len(msg.LAN) <= 8 {
+				local[i] = msg.LAN
+			}
+			results[1-i] = protocol.PunchMessage{Peer: addr.String(), PeerID: id.String(), Token: probe}
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+	if ips[0] == ips[1] && len(local[0]) > 0 && len(local[1]) > 0 {
+		results[0].LAN, results[1].LAN = local[1], local[0]
 	}
 	if err := protocol.WritePunch(client, protocol.PunchResult, results[1]); err != nil {
 		return err

@@ -109,9 +109,9 @@ For OpenWrt, [`openwrt/`](openwrt/README.md) provides a client package with a Lu
 
 ### 4. Optional P2P access
 
-`vnuser` runs a loopback SOCKS5 CONNECT proxy. The server authenticates both peers and exchanges their observed UDP addresses and temporary certificate fingerprints. The peers reuse their UDP sockets for QUIC with mutual TLS 1.3 authentication. Each TCP connection opens a yamux stream. Destination addresses and payloads travel directly between peers.
+`vnuser` runs a loopback SOCKS5 CONNECT proxy. The server authenticates both peers and exchanges their observed UDP addresses and ephemeral Peer IDs. The peers reuse their UDP sockets for QUIC with mutual TLS 1.3 authentication. Each TCP connection opens a separate native bidirectional QUIC stream. Upgrade vnclient and vnuser together. Destination addresses and payloads travel directly between peers.
 
-1. Upgrade all three programs. Uncomment `p2p_listen: 0.0.0.0:9000` under `server` in [server.yaml](configs/server.yaml), restart the server and allow that UDP port. Keep client tunnel encryption enabled.
+1. Use a server with Peer ID rendezvous support. Set `p2p_listen: 0.0.0.0:9000` under `server` in [server.yaml](configs/server.yaml), restart the server and allow that UDP port. Keep client tunnel encryption enabled.
 2. Enable the `vnray-user` plugin on a TCP port such as 9001. Create a `vn-v1` user bound to an online client. Use a fresh random user key and keep it separate from legacy plaintext probes.
 3. Build with `go build -o vnuser ./cmd/user` or use the packaged program. Replace the server address below with the user inbound address.
 

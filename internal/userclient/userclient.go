@@ -49,7 +49,7 @@ func Dial(addr string, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, mux
 	return authenticate(context.Background(), conn, req, cfg, muxer)
 }
 
-// DialDirect 经加密控制连接申请打洞，返回直连绑定客户端的 yamux 会话。
+// DialDirect 经加密控制连接申请打洞，返回直连绑定客户端的 QUIC 会话。
 func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) (*Client, error) {
 	if req.Key == "" {
 		return nil, errors.New("userclient: missing user key")
@@ -157,9 +157,9 @@ func (c *Client) ForwardUDP(ctx context.Context, dest protocol.Address) (protoco
 type packetStream struct{ tcp.Stream }
 
 func (p packetStream) Close() error {
-	// yamux Close only sends FIN. Also release a pending packet read on idle expiry.
+	// Stream.Close only sends FIN. Also release a pending packet read on idle expiry.
 	_ = p.SetDeadline(time.Now())
-	return p.Stream.Close()
+	return tcp.ReleaseStream(p.Stream)
 }
 
 func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protocol.Type) (tcp.Stream, error) {
@@ -172,7 +172,7 @@ func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protoc
 	ready := false
 	defer func() {
 		if !ready {
-			_ = stream.Close()
+			_ = tcp.ReleaseStream(stream)
 		}
 	}()
 	deadline, _ := ctx.Deadline()

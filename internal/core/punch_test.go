@@ -106,6 +106,38 @@ func TestPunchDirect(t *testing.T) {
 	if _, err := u.Forward(protocol.Address{Host: "blocked.example", Port: 443}); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Fatalf("missing rule rejection: %v", err)
 	}
+	t.Run("UDP", func(t *testing.T) {
+		target, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer target.Close()
+		packets, err := u.ForwardUDP(ctx, protocol.Address{Host: "127.0.0.1", Port: uint16(target.LocalAddr().(*net.UDPAddr).Port)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer packets.Close()
+		timeout := time.AfterFunc(5*time.Second, func() { _ = packets.Close() })
+		defer timeout.Stop()
+		_ = target.SetDeadline(time.Now().Add(3 * time.Second))
+		for _, want := range [][]byte{[]byte("first"), bytes.Repeat([]byte{7}, 4096)} {
+			if err := packets.WritePacket(want); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, len(want)+1)
+			n, from, err := target.ReadFrom(buf)
+			if err != nil || !bytes.Equal(buf[:n], want) {
+				t.Fatalf("UDP target received %d bytes: %v", n, err)
+			}
+			if _, err := target.WriteTo(buf[:n], from); err != nil {
+				t.Fatal(err)
+			}
+			got, err := packets.ReadPacket()
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("UDP echo received %d bytes: %v", len(got), err)
+			}
+		}
+	})
 	host, targetPort := startEcho(t)
 	dest := protocol.Address{Host: host, Port: uint16(targetPort)}
 	var wg sync.WaitGroup

@@ -9,7 +9,7 @@ import (
 )
 
 // Session 是一条已建立的多路复用会话；认证、心跳与转发都只依赖本抽象。
-// 具体后端（当前为 yamux）由 Muxer 在建会话时注入，本包不直接依赖任何多路复用库。
+// TCP 隧道使用 yamux，P2P 直连使用原生 QUIC 流。
 type Session interface {
 	RemoteAddr() net.Addr
 	OpenStream() (Stream, error)
@@ -61,12 +61,19 @@ func Connection(session Session) net.Conn {
 }
 
 // Stream 是会话内的一条逻辑流，帧与裸字节都经它读写。Close 是半关闭：向对端发
-// FIN 结束本端写方向，读方向继续可用；整条流的回收由对端 FIN 或会话关闭完成
-// （yamux 后端语义，方向分离的转发依赖这一点）。
+// FIN 结束本端写方向，读方向继续可用；整条流的回收由对端 FIN 或会话关闭完成。
 type Stream interface {
 	net.Conn
 	// ID 返回流标识，用于日志关联。
 	ID() uint32
+}
+
+// ReleaseStream 放弃剩余响应并结束写入，半关闭时应单独调用 Stream.Close。
+func ReleaseStream(s Stream) error {
+	if r, ok := s.(interface{ CloseRead() error }); ok {
+		_ = r.CloseRead()
+	}
+	return s.Close()
 }
 
 // Kind 是会话在握手首帧里确定的种类。

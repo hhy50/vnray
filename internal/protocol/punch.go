@@ -7,13 +7,14 @@ import (
 
 // PunchMessage 携带打洞指令、端点证明或撮合结果，规则只发给出口客户端。
 type PunchMessage struct {
-	Port        uint16   `json:"port,omitempty"`
-	Token       []byte   `json:"token,omitempty"`
-	Peer        string   `json:"peer,omitempty"`
-	Fingerprint []byte   `json:"fingerprint,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Reject      []string `json:"reject,omitempty"`
-	Direct      []string `json:"direct,omitempty"`
+	PeerID string   `json:"peer_id,omitempty"`
+	LAN    []string `json:"lan,omitempty"`
+	Port   uint16   `json:"port,omitempty"`
+	Token  []byte   `json:"token,omitempty"`
+	Peer   string   `json:"peer,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Reject []string `json:"reject,omitempty"`
+	Direct []string `json:"direct,omitempty"`
 }
 
 // WritePunch 写入一帧打洞信令。
