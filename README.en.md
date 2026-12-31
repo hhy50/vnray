@@ -129,7 +129,7 @@ Once connected, point applications at SOCKS5 on `127.0.0.1:1080` and enable prox
 
 `--listen` accepts loopback IPs only. `--server`, `--listen` and `--key` override the config file. The key can be stored in the config file's `key` field or read from `VNRAY_USER_KEY` when omitted. Command-line arguments may be visible in process listings. The program retries after five seconds without switching to relay.
 
-The rendezvous service requires IPv4, the same external IP for each peer's TCP and UDP traffic, and a port-preserving server UDP mapping. Symmetric NAT, blocked UDP and lack of NAT hairpinning can prevent direct access. Peers learn each other's network addresses. Control connections stay open and relevant policy or binding changes revoke the session. The server cannot meter direct bytes. User rate limits, client concurrency limits and `server:self` preclude direct access. See the [protocol notes](docs/PROTOCOL.md).
+The rendezvous service requires IPv4, the same external IP for each peer's TCP and UDP traffic, and a port-preserving server UDP mapping. Symmetric NAT, blocked UDP and lack of NAT hairpinning can prevent direct access. Peers learn each other's network addresses. Control connections stay open and relevant policy or binding changes revoke the session. The server cannot meter direct bytes. User rate limits, client concurrency limits and `server:self` preclude direct access.
 
 ## Ports and protocols
 
@@ -167,11 +167,6 @@ The example configuration is intended for local verification and contains public
 - Open only the ports you actually need and restrict access to the admin console.
 - Set reasonable bandwidth and client access limits for each user.
 - For production use, prefer VLESS with TLS and protect certificates and private keys carefully.
-
-## Documentation
-
-- **Operations guide** (key management, encryption switch, client config push, log page, metrics, upgrade notes): [docs/GUIDE.md](docs/GUIDE.md) (Chinese)
-- **Architecture decisions**: [docs/adr/](docs/adr/)
 
 ## Project status
 
