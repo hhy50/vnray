@@ -1,19 +1,92 @@
-package main
+package user
 
 import (
 	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
+	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
 )
 
 const socksTimeout = 10 * time.Second
+
+func listenAndServe(ctx context.Context, listen string, peer socksPeer) error {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", listen)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", listen, err)
+	}
+	logging.Info("user: encrypted p2p session established", "listen", ln.Addr())
+	serve(ctx, ln, peer)
+	return nil
+}
+
+func serve(ctx context.Context, ln net.Listener, peer socksPeer) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	routine.Go("user.listener.cancel", func() {
+		defer wg.Done()
+		select {
+		case <-ctx.Done():
+		case <-peer.Done():
+		}
+		cancel()
+		_ = ln.Close()
+	})
+	defer func() { cancel(); wg.Wait() }()
+	for {
+		local, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() == nil {
+				logging.Warn("user: accept failed", "err", err)
+			}
+			return
+		}
+		wg.Add(1)
+		routine.Go("user.listener.forward", func() {
+			defer wg.Done()
+			defer local.Close()
+			if err := forward(ctx, local, peer); err != nil && ctx.Err() == nil {
+				logging.Warn("user: forward failed", "err", err)
+			}
+		})
+	}
+}
+
+type socksPeer interface {
+	Done() <-chan struct{}
+	ForwardContext(context.Context, protocol.Address) (net.Conn, error)
+}
+
+func forward(ctx context.Context, local net.Conn, peer socksPeer) error {
+	dest, err := socksRequest(ctx, local)
+	if err != nil {
+		return err
+	}
+	stream, err := peer.ForwardContext(ctx, dest)
+	if err != nil {
+		_ = socksReply(local, 5)
+		return err
+	}
+	defer stream.Close()
+	if err := socksReply(local, 0); err != nil {
+		return err
+	}
+	if err := local.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	Relay(ctx, local, stream)
+	return nil
+}
 
 func socksReply(conn net.Conn, status byte) error {
 	_, err := conn.Write([]byte{5, status, 0, 1, 0, 0, 0, 0, 0, 0})
