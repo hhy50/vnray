@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hhy50/vnray/internal/dcutr"
 	"github.com/hhy50/vnray/internal/dispatch"
 	"github.com/hhy50/vnray/internal/logging"
-	"github.com/hhy50/vnray/internal/p2p"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
 	"github.com/hhy50/vnray/internal/rule"
@@ -17,7 +17,7 @@ import (
 )
 
 func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *protocol.Frame) error {
-	handshake, finish := context.WithTimeout(ctx, p2p.Timeout)
+	handshake, finish := context.WithTimeout(ctx, dcutr.Timeout)
 	defer finish()
 	deadline, _ := handshake.Deadline()
 	if err := signal.SetDeadline(deadline); err != nil {
@@ -34,7 +34,7 @@ func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *prot
 	if err != nil {
 		return err
 	}
-	peer, err := p2p.Accept(handshake, signal, offer)
+	peer, err := dcutr.Accept(handshake, signal, offer)
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *prot
 
 // 用户流不能复用服务端控制流的分派入口，尤其不能接收 PortMap 和 ConfigPush。
 func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rule.Compiled) {
-	defer tcp.ReleaseStream(stream)
+	defer stream.Close()
 	if err := stream.SetDeadline(time.Now().Add(AuthTimeout)); err != nil {
 		return
 	}

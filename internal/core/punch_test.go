@@ -151,8 +151,8 @@ func TestPunchDirect(t *testing.T) {
 				return
 			}
 			defer stream.Close()
-			if stream.RemoteAddr().Network() != "udp" {
-				t.Error("data stream did not use direct UDP path")
+			if path := stream.RemoteAddr().Network(); path != "udp" && path != "tcp" {
+				t.Errorf("expected direct DCUtR transport, got %q", path)
 			}
 			_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
 			data := bytes.Repeat([]byte{byte(i), 42}, 32000)

@@ -9,6 +9,10 @@
   </p>
 </div>
 
+## AMOS 嵌入式连接
+
+独立版与嵌入式 Server 的 P2P 会话都使用 go-libp2p DCUtR。嵌入式 Server 默认在用户端口上监听 UDP/QUIC，可通过 `server.Config.RelayTCP` 增设 TCP 协商端口。
+
 ---
 
 ## 它解决什么问题？
@@ -100,17 +104,14 @@ name: desktop-01      # 组内实例名，留空生成 <hostname>-<IPv4>
 
 OpenWrt 可使用 [`openwrt/`](openwrt/README.md) 的客户端插件（LuCI 配置页、开机自启、多架构打包）。
 
-### 4. 可选的 P2P 直连
+### 4. 可选的 P2P 接入
 
-`vnuser` 在本机提供 SOCKS5 CONNECT 代理。vnray 控制流交换本次连接的 Peer ID 和候选地址，双方通过 go-libp2p 复用 UDP 端口完成登记、同时打洞和 QUIC 握手。每个本地连接独占一条原生 QUIC 双向流，目标地址和业务数据由两端直接加密传输。vnclient 和 vnuser 需要配套升级。
+`vnuser` 在本机提供 SOCKS5 CONNECT 代理。`vnserver` 通过加密控制连接验证双方身份，绑定临时 Peer ID，并授权 `vnclient` 预留 Circuit Relay v2 中转。Circuit Relay v2 仅用于 DCUtR 协商。业务流只允许 QUIC 或 TCP 直连，最多等待 6 秒，失败即关闭。每个本地连接使用独立的 yamux 流，业务数据始终在两端之间加密。
 
-```text
-vnuser ─── 加密控制 ──▶ vnserver ◀── 加密控制 ─── vnclient
-   └────────── UDP / QUIC (TLS 1.3) 多路复用 ──────┘  └── TCP ──▶ 目标
-```
+请同时升级 `vnserver`、`vnclient` 和 `vnuser`。新版不兼容旧的 UDP 打洞协议。
 
-1. 服务端须支持 Peer ID 撮合。确认 [server.yaml](configs/server.yaml) 的 `server.p2p_listen` 已配置，例如 `0.0.0.0:9000`，修改后重启。放行该 UDP 端口，保留客户端隧道的 TCP 端口和传输加密。
-2. 管理台启用 `vnray-user` 插件，例如 TCP 9001。创建 `vn-v1` 用户，绑定在线的内网客户端，保存自动生成的随机用户密钥。请使用独立的用户密钥，避免与旧版明文探针共用。
+1. 确认 [server.yaml](configs/server.yaml) 的 `server.p2p_listen` 已配置，例如 `0.0.0.0:9000`，修改后重启。放行该 UDP 端口，保留客户端隧道的 TCP 端口和传输加密。
+2. 管理台启用 `vnray-user` 插件，例如 TCP 9001。创建 `vn-v1` 用户，绑定在线的内网客户端，保存自动生成的随机用户密钥。请为每个用户单独生成密钥。
 3. 在用户设备运行下面的命令。源码可用 `go build -o vnuser ./cmd/user` 构建。将示例的 `127.0.0.1:9001` 换成服务端的用户入站地址。
 
 ```bash
@@ -125,14 +126,22 @@ export VNRAY_USER_KEY
 ./vnuser --config configs/user.yaml
 ```
 
-`--listen` 只接受回环 IP。`--server`、`--listen`、`--key` 可覆盖配置文件；密钥也可写入配置文件的 `key` 字段，未配置时读取 `VNRAY_USER_KEY`。命令行参数可能被本机进程列表记录。掉线或打洞失败时每 5 秒重试，业务数据不会自动转为中转。
+`--listen` 只接受回环 IP。`--server`、`--listen`、`--key` 可覆盖配置文件；密钥也可写入配置文件的 `key` 字段，未配置时读取 `VNRAY_USER_KEY`。命令行参数可能被本机进程列表记录。会话建立失败或掉线后，`vnuser` 每 5 秒重试一次。
+
+#### STUN 与直连
+
+两端默认并行查询小米（`stun.miwifi.com:3478`）、Cloudflare（`stun.cloudflare.com:3478`）和 Google（`stun.l.google.com:19302`）。节点可见请求的公网 IP 和端口。请求复用 QUIC 的 IPv4 UDP 监听端口，仅发送标准 STUN Binding 请求。使用回环地址连接协调服务时，默认跳过公共节点。
+
+在 `vnclient` 和 `vnuser` 各自的进程环境中设置 `VNRAY_STUN_SERVERS` 可覆盖默认列表。填写最多 6 个以逗号分隔的 `主机:端口`，填 `off` 可关闭。嵌入式应用同样适用。
+
+STUN 与服务端登记并行，收集窗口为 2 秒。DCUtR 每轮读取最新候选地址，最多尝试三轮。STUN 不可用时，仍可使用协调节点观测到的地址、公网 IPv6 和同出口的内网地址。日志中 `path=udp` 表示 QUIC 直连，`path=tcp` 表示 TCP 直连。`stun_mappings` 统计去重后的 STUN 映射数量。
 
 #### 适用范围
 
-- 打洞使用 IPv4，双方的 UDP 登记与各自的 TCP 控制连接需要相同的出口 IP。服务端 UDP 端口需按原端口对外开放。
-- 对称 NAT、禁用 UDP、同一 NAT 缺少回环支持时可能失败。两端会获知对方的网络地址。
-- 直连依赖控制连接，相关用户、客户端配置或出站规则变更后需重新撮合。
-- 服务端不统计直连业务字节，设置了用户限速、客户端并发上限或绑定 `server:self` 时拒绝直连。
+- 独立版需要能通过 IPv4 访问服务端的 UDP/QUIC 端口。服务端做端口映射时须保留端口号。
+- 两端会获知对方的网络地址。服务端观察到相同出口 IP 时，双方也会尝试内网地址。
+- 控制连接需保持在线。相关用户、客户端配置或出站规则变更时，服务端撤销会话，双方需重新配对。
+- 服务端不统计直连业务字节。设置了用户限速、客户端并发上限或绑定 `server:self` 时，无法创建 P2P 会话。
 
 ## 端口与协议
 
@@ -140,7 +149,7 @@ export VNRAY_USER_KEY
 | --- | --- | --- |
 | 客户端隧道 | `9000`（`server.listen`） | 客户端主动连接，不承载用户协议 |
 | vnray-user 用户入站 | 插件页配置（如 `9001`） | `vn-v1` 用户的独立端口，默认停用 |
-| P2P 地址登记 | `server.p2p_listen`，默认关闭 | UDP，仅用于发现两端的映射地址 |
+| DCUtR 协调 | `server.p2p_listen`，默认关闭 | UDP/QUIC，供双方登记和 Circuit Relay v2 打洞协商使用 |
 | 管理台 | `8080`（`admin.listen`） | 管理客户端、用户、插件、端口映射 |
 | VMess / VLESS / SS 入站 | 管理台插件页配置 | 供标准客户端连接 |
 

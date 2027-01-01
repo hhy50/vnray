@@ -9,7 +9,7 @@ import (
 )
 
 // Session 是一条已建立的多路复用会话；认证、心跳与转发都只依赖本抽象。
-// TCP 隧道使用 yamux，P2P 直连使用原生 QUIC 流。
+// TCP 隧道和 libp2p 数据流均使用 yamux。
 type Session interface {
 	RemoteAddr() net.Addr
 	OpenStream() (Stream, error)
@@ -66,14 +66,6 @@ type Stream interface {
 	net.Conn
 	// ID 返回流标识，用于日志关联。
 	ID() uint32
-}
-
-// ReleaseStream 放弃剩余响应并结束写入，半关闭时应单独调用 Stream.Close。
-func ReleaseStream(s Stream) error {
-	if r, ok := s.(interface{ CloseRead() error }); ok {
-		_ = r.CloseRead()
-	}
-	return s.Close()
 }
 
 // Kind 是会话在握手首帧里确定的种类。

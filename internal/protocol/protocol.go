@@ -51,9 +51,9 @@ const (
 	ConfigReport Type = 15
 	// ConfigReportResult 是配置上报应答，携带服务端全量配置。
 	ConfigReportResult Type = 16
-	// Punch 是直连申请或 UDP 登记指令。
+	// Punch 是会话申请或 DCUtR 登记指令。
 	Punch Type = 17
-	// PunchResult 交换对端地址与临时证书指纹，或返回拒绝原因。
+	// PunchResult 携带观测地址、对端 Peer ID、预留确认或拒绝原因。
 	PunchResult Type = 18
 )
 

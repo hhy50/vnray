@@ -109,10 +109,12 @@ For OpenWrt, [`openwrt/`](openwrt/README.md) provides a client package with a Lu
 
 ### 4. Optional P2P access
 
-`vnuser` runs a loopback SOCKS5 CONNECT proxy. The server authenticates both peers and exchanges their observed UDP addresses and ephemeral Peer IDs. The peers reuse their UDP sockets for QUIC with mutual TLS 1.3 authentication. Each TCP connection opens a separate native bidirectional QUIC stream. Upgrade vnclient and vnuser together. Destination addresses and payloads travel directly between peers.
+`vnuser` runs a loopback SOCKS5 CONNECT proxy. Both standalone and embedded servers use go-libp2p DCUtR. The server authenticates both peers over encrypted control connections, pairs their ephemeral Peer IDs and authorizes a Circuit Relay v2 reservation. The circuit carries only DCUtR negotiation. Data streams require direct QUIC or TCP. The session fails if no direct path becomes available within six seconds. Each local connection gets a separate yamux stream with end-to-end encryption.
 
-1. Use a server with Peer ID rendezvous support. Set `p2p_listen: 0.0.0.0:9000` under `server` in [server.yaml](configs/server.yaml), restart the server and allow that UDP port. Keep client tunnel encryption enabled.
-2. Enable the `vnray-user` plugin on a TCP port such as 9001. Create a `vn-v1` user bound to an online client. Use a fresh random user key and keep it separate from legacy plaintext probes.
+Upgrade `vnserver`, `vnclient` and `vnuser` together. The old UDP hole punching protocol is no longer supported.
+
+1. Set `p2p_listen: 0.0.0.0:9000` under `server` in [server.yaml](configs/server.yaml), restart the server and allow that UDP port. Keep client tunnel encryption enabled.
+2. Enable the `vnray-user` plugin on a TCP port such as 9001. Create a `vn-v1` user bound to an online client. Generate a separate random key for each user.
 3. Build with `go build -o vnuser ./cmd/user` or use the packaged program. Replace the server address below with the user inbound address.
 
 ```bash
@@ -127,9 +129,15 @@ Once connected, point applications at SOCKS5 on `127.0.0.1:1080` and enable prox
 ./vnuser --config configs/user.yaml
 ```
 
-`--listen` accepts loopback IPs only. `--server`, `--listen` and `--key` override the config file. The key can be stored in the config file's `key` field or read from `VNRAY_USER_KEY` when omitted. Command-line arguments may be visible in process listings. The program retries after five seconds without switching to relay.
+`--listen` accepts loopback IPs only. `--server`, `--listen` and `--key` override the config file. The key can be stored in the config file's `key` field or read from `VNRAY_USER_KEY` when omitted. Command-line arguments may be visible in process listings. `vnuser` retries every five seconds if setup fails or the session drops.
 
-The rendezvous service requires IPv4, the same external IP for each peer's TCP and UDP traffic, and a port-preserving server UDP mapping. Symmetric NAT, blocked UDP and lack of NAT hairpinning can prevent direct access. Peers learn each other's network addresses. Control connections stay open and relevant policy or binding changes revoke the session. The server cannot meter direct bytes. User rate limits, client concurrency limits and `server:self` preclude direct access.
+Both peers must be able to reach the standalone server's UDP/QUIC port over IPv4. Preserve the port number when mapping that port. Peers learn each other's network addresses and can try private addresses when the server observes the same source IP for both. Control connections stay open and relevant policy or binding changes revoke the session. The server cannot meter direct bytes. User rate limits, client concurrency limits and `server:self` preclude P2P sessions.
+
+#### STUN and direct connections
+
+Both peers query `stun.miwifi.com:3478`, `stun.cloudflare.com:3478` and `stun.l.google.com:19302` in parallel on the QUIC listener's IPv4 UDP port. The servers see the public IP and port of each request. Public queries are skipped by default for loopback relays. Set `VNRAY_STUN_SERVERS` on each peer to a comma-separated list of up to six `host:port` entries or `off` to disable STUN.
+
+The two-second discovery window overlaps registration. Each of the three DCUtR attempts reads fresh candidates. A STUN outage leaves the relay observation, public IPv6 and eligible LAN candidates available. Session logs show the path (`udp` for QUIC or `tcp` for direct TCP) and the number of unique STUN mappings.
 
 ## Ports and protocols
 
@@ -137,7 +145,7 @@ The rendezvous service requires IPv4, the same external IP for each peer's TCP a
 | --- | --- | --- |
 | Client tunnel | `9000`, `server.listen` | The port clients connect to proactively; it does not carry user protocol traffic |
 | vnray-user inbound | Set in the plugin page, e.g. `9001` | Separate port for `vn-v1` users; disabled until configured |
-| P2P registration | `server.p2p_listen`, off by default | UDP address discovery |
+| DCUtR coordination | `server.p2p_listen`, off by default | UDP/QUIC for registration and Circuit Relay v2 negotiation |
 | Admin console | `8080`, `admin.listen` | Manage clients, users, plugins, and port mappings |
 | VMess / VLESS / SS inbound | Configured in the admin console | For standard client connections |
 

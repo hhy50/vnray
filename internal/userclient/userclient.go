@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/hhy50/vnray/internal/authkey"
-	"github.com/hhy50/vnray/internal/p2p"
+	"github.com/hhy50/vnray/internal/dcutr"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
 	"github.com/hhy50/vnray/internal/secure"
@@ -49,7 +49,7 @@ func Dial(addr string, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, mux
 	return authenticate(context.Background(), conn, req, cfg, muxer)
 }
 
-// DialDirect 经加密控制连接申请打洞，返回直连绑定客户端的 QUIC 会话。
+// DialDirect 经加密控制连接申请打洞，返回与绑定客户端建立的多路复用会话。
 func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) (*Client, error) {
 	if req.Key == "" {
 		return nil, errors.New("userclient: missing user key")
@@ -71,7 +71,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, p2p.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, dcutr.Timeout)
 	defer cancel()
 	ready := false
 	defer func() {
@@ -88,7 +88,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 		return nil, err
 	}
 	stop := cancelStream(ctx, signal)
-	peer, err := p2p.Dial(ctx, signal)
+	peer, err := dcutr.Dial(ctx, signal)
 	stop()
 	if err != nil {
 		return nil, err
@@ -159,7 +159,7 @@ type packetStream struct{ tcp.Stream }
 func (p packetStream) Close() error {
 	// Stream.Close only sends FIN. Also release a pending packet read on idle expiry.
 	_ = p.SetDeadline(time.Now())
-	return tcp.ReleaseStream(p.Stream)
+	return p.Stream.Close()
 }
 
 func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protocol.Type) (tcp.Stream, error) {
@@ -172,7 +172,7 @@ func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protoc
 	ready := false
 	defer func() {
 		if !ready {
-			_ = tcp.ReleaseStream(stream)
+			_ = stream.Close()
 		}
 	}()
 	deadline, _ := ctx.Deadline()

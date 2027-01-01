@@ -5,16 +5,18 @@ import (
 	"io"
 )
 
-// PunchMessage 携带打洞指令、端点证明或撮合结果，规则只发给出口客户端。
+// PunchMessage 携带 DCUtR 登记信息或配对结果，规则只发给出口客户端。
 type PunchMessage struct {
-	PeerID string   `json:"peer_id,omitempty"`
-	LAN    []string `json:"lan,omitempty"`
-	Port   uint16   `json:"port,omitempty"`
-	Token  []byte   `json:"token,omitempty"`
-	Peer   string   `json:"peer,omitempty"`
-	Reason string   `json:"reason,omitempty"`
-	Reject []string `json:"reject,omitempty"`
-	Direct []string `json:"direct,omitempty"`
+	RelayID     string   `json:"relay_id,omitempty"`
+	RelayTCP    uint16   `json:"relay_tcp,omitempty"`
+	SameNetwork bool     `json:"same_network,omitempty"`
+	PeerID      string   `json:"peer_id,omitempty"`
+	Port        uint16   `json:"port,omitempty"`
+	Token       []byte   `json:"token,omitempty"`
+	Peer        string   `json:"peer,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Reject      []string `json:"reject,omitempty"`
+	Direct      []string `json:"direct,omitempty"`
 }
 
 // WritePunch 写入一帧打洞信令。
