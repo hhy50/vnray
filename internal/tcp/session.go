@@ -9,7 +9,7 @@ import (
 )
 
 // Session 是一条已建立的多路复用会话；认证、心跳与转发都只依赖本抽象。
-// TCP 隧道和 libp2p 数据流均使用 yamux。
+// TCP 控制连接使用 yamux，DCUtR 直连使用 libp2p 原生流。
 type Session interface {
 	RemoteAddr() net.Addr
 	OpenStream() (Stream, error)

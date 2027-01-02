@@ -261,15 +261,9 @@ func (s *Server) serve(ctx context.Context) error {
 // 只有握手通过并登记（OnSessionOpen）之后才派发流事件，握手失败只关会话、不发任何事件。
 func (s *Server) serveSession(ctx, handshakeCtx context.Context, conn net.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
-	var watcher sync.WaitGroup
-	watcher.Add(1)
 	raw := conn
-	routine.Go("tcp.session.cancel", func() {
-		defer watcher.Done()
-		<-ctx.Done()
-		_ = raw.Close()
-	})
-	defer func() { cancel(); watcher.Wait() }()
+	stopWatch := routine.OnCancel(ctx, "tcp.session.cancel", func() { _ = raw.Close() })
+	defer func() { cancel(); stopWatch() }()
 	listener := s.listener
 	r := conn.RemoteAddr()
 	if s.connHandshake != nil {

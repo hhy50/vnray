@@ -94,16 +94,8 @@ func DialContext(ctx context.Context, addr string, dispatcher dispatch.Dispatche
 		_ = conn.Close()
 		return nil, err
 	}
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	reportCtx, finish := context.WithCancel(ctx)
-	routine.Go("client.report.cancel", func() {
-		defer watcher.Done()
-		<-reportCtx.Done()
-		if ctx.Err() != nil {
-			_ = session.Close()
-		}
-	})
+	stopReport := routine.OnCancel(ctx, "client.report.cancel", func() { _ = session.Close() })
+	defer stopReport()
 	reportInfo := opts.ReportInfo
 	if reportInfo == nil {
 		reportInfo = func() protocol.ClientInfo { return opts.Info }
@@ -114,8 +106,7 @@ func DialContext(ctx context.Context, addr string, dispatcher dispatch.Dispatche
 		onConfig: opts.OnConfig, reportInfo: reportInfo,
 	}
 	err = c.reportConfig()
-	finish()
-	watcher.Wait()
+	stopReport()
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}

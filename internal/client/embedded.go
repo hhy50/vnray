@@ -19,6 +19,8 @@ type EmbeddedConfig struct {
 	Name   string
 	// AllowTCP authorizes each TCP destination before dialing. Nil denies all.
 	AllowTCP func(host string, port int) bool
+	// WrapTCP optionally adapts a connected, authorized socket before forwarding.
+	WrapTCP func(net.Conn) net.Conn
 }
 
 // ServeEmbedded uses the existing client runtime until cancellation or disconnect.
@@ -33,7 +35,7 @@ func ServeEmbedded(ctx context.Context, cfg EmbeddedConfig) error {
 	if _, err := authkey.Parse(cfg.Key); err != nil {
 		return err
 	}
-	dispatcher := embeddedDispatcher{allow: cfg.AllowTCP}
+	dispatcher := embeddedDispatcher{allow: cfg.AllowTCP, wrap: cfg.WrapTCP}
 	c, err := DialContext(ctx, cfg.Server, dispatcher, DialOptions{
 		Auth: AuthOptions{Key: cfg.Key},
 		Info: protocol.ClientInfo{Group: cfg.Group, Name: cfg.Name},
@@ -47,13 +49,18 @@ func ServeEmbedded(ctx context.Context, cfg EmbeddedConfig) error {
 
 type embeddedDispatcher struct {
 	allow func(string, int) bool
+	wrap  func(net.Conn) net.Conn
 }
 
 func (d embeddedDispatcher) DialTCP(ctx context.Context, dest dispatch.Destination) (net.Conn, error) {
 	if (dest.Network != "" && dest.Network != "tcp") || d.allow == nil || !d.allow(dest.Host, dest.Port) {
 		return nil, &dispatch.OutboundError{Reason: "TCP destination denied"}
 	}
-	return (&net.Dialer{}).DialContext(ctx, "tcp", dest.String())
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", dest.String())
+	if err != nil || d.wrap == nil {
+		return conn, err
+	}
+	return d.wrap(conn), nil
 }
 
 func (embeddedDispatcher) Dispatch(context.Context, dispatch.Destination) (*dispatch.Link, error) {

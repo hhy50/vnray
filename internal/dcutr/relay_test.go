@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,13 +148,18 @@ func testPath(t *testing.T, block, tcpOnly, retry bool) {
 	var signals [2]signalConn
 	var results [2]chan tcp.Session
 	var count attempts
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
 	for i := range signals {
 		a, b := net.Pipe()
 		defer a.Close()
 		defer b.Close()
 		signals[i] = signalConn{a}
 		results[i] = make(chan tcp.Session, 1)
+		workers.Add(1)
 		go func() {
+			defer workers.Done()
+			defer close(results[i])
 			offer, e := protocol.ReadPunch(b, protocol.Punch)
 			if e != nil {
 				t.Error(e)

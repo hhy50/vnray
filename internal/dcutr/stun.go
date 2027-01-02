@@ -86,12 +86,8 @@ func (d *discovery) gather(parent context.Context, conn net.PacketConn, servers 
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	var pending sync.Map
 	var wg sync.WaitGroup
-	wg.Add(len(servers) + 2)
-	routine.Go("dcutr.stun.close", func() {
-		defer wg.Done()
-		<-ctx.Done()
-		_ = conn.Close()
-	})
+	wg.Add(len(servers) + 1)
+	stopWatch := routine.OnCancel(ctx, "dcutr.stun.close", func() { _ = conn.Close() })
 	routine.Go("dcutr.stun.read", func() {
 		defer wg.Done()
 		defer cancel()
@@ -121,6 +117,7 @@ func (d *discovery) gather(parent context.Context, conn net.PacketConn, servers 
 	}
 	return func() {
 		cancel()
+		stopWatch()
 		wg.Wait()
 	}
 }

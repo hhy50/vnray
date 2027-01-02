@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"time"
 
 	"golang.org/x/crypto/hkdf"
@@ -118,20 +117,10 @@ func handshake(ctx context.Context, raw net.Conn, exchange func() (*Conn, error)
 		_ = raw.Close()
 		return nil, err
 	}
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	finished := make(chan struct{})
-	routine.Go("secure.handshake.cancel", func() {
-		defer watcher.Done()
-		select {
-		case <-ctx.Done():
-			_ = raw.Close()
-		case <-finished:
-		}
-	})
+	stopWatch := routine.OnCancel(ctx, "secure.handshake.cancel", func() { _ = raw.Close() })
+	defer stopWatch()
 	conn, err := exchange()
-	close(finished)
-	watcher.Wait()
+	stopWatch()
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}

@@ -94,11 +94,10 @@ func ProxyDatagramBidirectional(a, b DatagramConn, name string, idle time.Durati
 		clientCnt: o.ClientStats.DownWriteRef(), globalCnt: &tunnelDown,
 		activity: activity, onErr: closeBoth,
 	}
-	wg.Add(2)
+	wg.Add(1)
 	routine.Go(up.name, func() { defer wg.Done(); up.run(ctx) })
-	routine.Go(down.name, func() { defer wg.Done(); down.run(ctx) })
-	wg.Wait()
-	closeBoth()
+	defer func() { closeBoth(); wg.Wait() }()
+	down.run(ctx)
 }
 
 // datagramPipe 是一条单向数据报管线：从 src 读一个数据报，限速后原样写到 dst，按数据报

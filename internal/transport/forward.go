@@ -381,11 +381,10 @@ func ProxyBidirectional(a, b io.ReadWriteCloser, name string, opts ...ProxyOptio
 		abort:     abruptClose,
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(1)
 	routine.Go(up.name, func() { defer wg.Done(); up.run(ctx) })
-	routine.Go(down.name, func() { defer wg.Done(); down.run(ctx) })
-	wg.Wait()
-	abruptClose()
+	defer func() { wg.Wait(); abruptClose() }()
+	down.run(ctx)
 }
 
 // TransferInfo 是全部 TCP/UDP 泵的进程内累计值，不读取业务锁或持久层。

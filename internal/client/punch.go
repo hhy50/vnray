@@ -39,6 +39,8 @@ func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *prot
 		return err
 	}
 	finish()
+	stopPeer := watchCancellation(ctx, func() { _ = peer.Close() })
+	defer stopPeer()
 	logging.Info("client: encrypted p2p session established", "remote", peer.RemoteAddr())
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -65,6 +67,9 @@ func (c *Client) handlePunch(ctx context.Context, signal tcp.Stream, first *prot
 
 // 用户流不能复用服务端控制流的分派入口，尤其不能接收 PortMap 和 ConfigPush。
 func (c *Client) peerForward(ctx context.Context, stream tcp.Stream, policy *rule.Compiled) {
+	if reader, ok := stream.(interface{ CloseRead() error }); ok {
+		defer reader.CloseRead()
+	}
 	defer stream.Close()
 	if err := stream.SetDeadline(time.Now().Add(AuthTimeout)); err != nil {
 		return

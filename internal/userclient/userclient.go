@@ -10,6 +10,7 @@ import (
 
 	"github.com/hhy50/vnray/internal/authkey"
 	"github.com/hhy50/vnray/internal/dcutr"
+	"github.com/hhy50/vnray/internal/logging"
 	"github.com/hhy50/vnray/internal/protocol"
 	"github.com/hhy50/vnray/internal/routine"
 	"github.com/hhy50/vnray/internal/secure"
@@ -50,7 +51,14 @@ func Dial(addr string, req protocol.UserAuthRequest, cfg *tcp.SessionConfig, mux
 }
 
 // DialDirect 经加密控制连接申请打洞，返回与绑定客户端建立的多路复用会话。
-func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) (*Client, error) {
+func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) (_ *Client, resultErr error) {
+	started := time.Now()
+	phase := "rendezvous"
+	defer func() {
+		if resultErr != nil {
+			logging.Warn("direct: connection failed", "phase", phase, "elapsed", time.Since(started), "error_type", fmt.Sprintf("%T", resultErr), "timeout", errors.Is(resultErr, context.DeadlineExceeded))
+		}
+	}()
 	if req.Key == "" {
 		return nil, errors.New("userclient: missing user key")
 	}
@@ -59,6 +67,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 	if err != nil {
 		return nil, err
 	}
+	phase = "secure"
 	conn, err := secure.Client(ctx, raw, authkey.UserKey(req.Key))
 	if err != nil {
 		return nil, err
@@ -67,6 +76,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 		_ = conn.Close()
 		return nil, errors.New("userclient: encrypted control required")
 	}
+	phase = "authorize"
 	control, err := authenticate(ctx, conn, req, tcp.DefaultSessionConfig(), tcp.YamuxMuxer())
 	if err != nil {
 		return nil, err
@@ -79,6 +89,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 			_ = control.Close()
 		}
 	}()
+	phase = "signal"
 	signal, err := tcp.OpenStreamContext(ctx, control.session)
 	if err != nil {
 		return nil, err
@@ -88,6 +99,7 @@ func DialDirect(ctx context.Context, addr string, req protocol.UserAuthRequest) 
 		return nil, err
 	}
 	stop := cancelStream(ctx, signal)
+	phase = "dcutr"
 	peer, err := dcutr.Dial(ctx, signal)
 	stop()
 	if err != nil {
@@ -157,9 +169,16 @@ func (c *Client) ForwardUDP(ctx context.Context, dest protocol.Address) (protoco
 type packetStream struct{ tcp.Stream }
 
 func (p packetStream) Close() error {
-	// Stream.Close only sends FIN. Also release a pending packet read on idle expiry.
-	_ = p.SetDeadline(time.Now())
-	return p.Stream.Close()
+	return discardStream(p.Stream)
+}
+
+// 不再读取响应时显式释放读端，否则原生流只发 FIN，仍占用并发额度。
+func discardStream(stream tcp.Stream) error {
+	_ = stream.SetDeadline(time.Now())
+	if reader, ok := stream.(interface{ CloseRead() error }); ok {
+		_ = reader.CloseRead()
+	}
+	return stream.Close()
 }
 
 func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protocol.Type) (tcp.Stream, error) {
@@ -172,7 +191,7 @@ func (c *Client) request(ctx context.Context, frame *protocol.Frame, want protoc
 	ready := false
 	defer func() {
 		if !ready {
-			_ = stream.Close()
+			_ = discardStream(stream)
 		}
 	}()
 	deadline, _ := ctx.Deadline()
@@ -220,18 +239,9 @@ func exchange(stream tcp.Stream, frame *protocol.Frame, want protocol.Type) (pro
 }
 
 func cancelStream(ctx context.Context, stream tcp.Stream) func() {
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		routine.Go("userclient.stream.cancel", func() {
-			defer close(done)
-			_ = stream.SetDeadline(time.Now())
-		})
+	return routine.OnCancel(ctx, "userclient.stream.cancel", func() {
+		_ = stream.SetDeadline(time.Now())
 	})
-	return func() {
-		if !stop() {
-			<-done
-		}
-	}
 }
 
 // Done 在数据会话关闭时收到通知。

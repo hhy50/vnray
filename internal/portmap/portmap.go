@@ -213,14 +213,8 @@ func (m *Manager) startEntry(id uint64, cfg store.PortMapping) {
 }
 
 func (m *Manager) runEntry(id uint64, e *lnEntry) {
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	routine.Go("portmap.listener.cancel", func() {
-		defer watcher.Done()
-		<-e.ctx.Done()
-		_ = e.ln.Close()
-	})
-	defer watcher.Wait()
+	stopWatch := routine.OnCancel(e.ctx, "portmap.listener.cancel", func() { _ = e.ln.Close() })
+	defer stopWatch()
 	defer e.cancel()
 	var connections sync.WaitGroup
 	defer connections.Wait()

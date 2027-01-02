@@ -13,6 +13,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	rcmgr "github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	circuit "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 	"github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
 	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
@@ -30,10 +31,14 @@ type trace struct{}
 // Trace 记录官方 DCUtR 的握手结果，不记录控制凭据。
 func (trace) Trace(e *holepunch.Event) {
 	if start, ok := e.Evt.(*holepunch.StartHolePunchEvt); ok {
-		logging.Debug("dcutr: starting attempt", "remote_candidates", len(start.RemoteAddrs), "rtt", start.RTT)
+		logging.Info("dcutr: starting attempt", "remote_candidates", len(start.RemoteAddrs), "rtt", start.RTT)
 	}
 	if e.Type == holepunch.EndHolePunchEvtT || e.Type == holepunch.ProtocolErrorEvtT {
-		logging.Debug("dcutr", "event", e.Type, "result", e.Evt)
+		if result, ok := e.Evt.(*holepunch.EndHolePunchEvt); ok {
+			logging.Info("dcutr: attempt ended", "success", result.Success, "elapsed", result.EllapsedTime)
+		} else {
+			logging.Warn("dcutr: coordination failed", "event", e.Type)
+		}
 	}
 }
 
@@ -112,10 +117,20 @@ func connect(ctx context.Context, signal tcp.Stream, offer protocol.PunchMessage
 	}
 	gate := &pairGate{relay: relay.ID}
 	var d discovery
-	h, err := libp2p.New(append(options(libp2p.Transport(d.transport)), libp2p.ConnectionGater(gate), libp2p.EnableRelay(), libp2p.ListenAddrStrings(
+	// 协商电路与双栈候选同时占用连接额度，只放宽这次配对独占的 Host。
+	limits := rcmgr.DefaultLimits
+	libp2p.SetDefaultServiceLimits(&limits)
+	limits.PeerBaseLimit.Conns = 16
+	limits.PeerBaseLimit.ConnsOutbound = 16
+	manager, err := rcmgr.NewResourceManager(rcmgr.NewFixedLimiter(limits.AutoScale()))
+	if err != nil {
+		return nil, err
+	}
+	h, err := libp2p.New(append(options(libp2p.Transport(d.transport)), libp2p.ResourceManager(manager), libp2p.ConnectionGater(gate), libp2p.EnableRelay(), libp2p.ListenAddrStrings(
 		"/ip4/0.0.0.0/udp/0/quic-v1", "/ip4/0.0.0.0/tcp/0", "/ip6/::/udp/0/quic-v1", "/ip6/::/tcp/0"),
 		libp2p.AddrsFactory(func([]ma.Multiaddr) []ma.Multiaddr { return nil }))...)
 	if err != nil {
+		_ = manager.Close()
 		return nil, err
 	}
 	var hp *holepunch.Service
@@ -173,14 +188,9 @@ func connect(ctx context.Context, signal tcp.Stream, offer protocol.PunchMessage
 		stream.Reset()
 		return nil, err
 	}
-	conn := &streamConn{Stream: stream}
-	var session tcp.Session
-	if accept {
-		session, err = tcp.YamuxMuxer().Server(conn, tcp.DefaultSessionConfig())
-	} else {
-		session, err = tcp.YamuxMuxer().Client(conn, tcp.DefaultSessionConfig())
-	}
+	session, err := newSession(ctx, h, stream, accept)
 	if err != nil {
+		_ = stream.Reset()
 		return nil, err
 	}
 	done = true
@@ -189,20 +199,25 @@ func connect(ctx context.Context, signal tcp.Stream, offer protocol.PunchMessage
 		_, _ = signal.Read(end[:])
 		_ = session.Close()
 	})
+	routine.Go("dcutr.peer", func() {
+		var end [1]byte
+		_, _ = stream.Read(end[:])
+		_ = session.Close()
+	})
 	routine.Go("dcutr.cleanup", func() {
 		<-session.CloseChan()
 		_ = signal.SetReadDeadline(time.Now())
 		_ = signal.Close()
 		shutdown()
 	})
-	logging.Info("dcutr: session established", "path", conn.RemoteAddr().Network(), "stun_mappings", d.count(), "candidates", len(candidates()))
+	logging.Info("dcutr: session established", "path", session.RemoteAddr().Network(), "stun_mappings", d.count(), "candidates", len(candidates()))
 	return session, nil
 }
 
 func establish(ctx context.Context, h host.Host, signal tcp.Stream, relay peer.AddrInfo, remote peer.ID, accept bool) (network.Stream, error) {
 	if accept {
 		incoming := make(chan network.Stream, 1)
-		h.SetStreamHandler(dataProtocol, func(s network.Stream) {
+		h.SetStreamHandler(sessionProtocol, func(s network.Stream) {
 			if !directConnection(s.Conn(), remote) {
 				_ = s.Reset()
 				return
@@ -213,7 +228,7 @@ func establish(ctx context.Context, h host.Host, signal tcp.Stream, relay peer.A
 				_ = s.Reset()
 			}
 		})
-		defer h.RemoveStreamHandler(dataProtocol)
+		defer h.RemoveStreamHandler(sessionProtocol)
 		if _, err := circuit.Reserve(ctx, h, relay); err != nil {
 			return nil, err
 		}
@@ -235,7 +250,7 @@ func establish(ctx context.Context, h host.Host, signal tcp.Stream, relay peer.A
 	ctx = network.WithNoDial(ctx, "authorized session")
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	s, err := h.NewStream(network.WithDialPeerTimeout(ctx, 6*time.Second), remote, dataProtocol)
+	s, err := h.NewStream(network.WithDialPeerTimeout(ctx, 6*time.Second), remote, sessionProtocol)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil, err
@@ -261,8 +276,6 @@ func directConnection(c network.Conn, remote peer.ID) bool {
 	return true
 }
 
-type streamConn struct{ network.Stream }
-
 type circuitAddr string
 
 func (a circuitAddr) Network() string { return "p2p-circuit" }
@@ -279,6 +292,3 @@ func address(a ma.Multiaddr) net.Addr {
 	}
 	return circuitAddr(a.String())
 }
-
-func (c *streamConn) LocalAddr() net.Addr  { return address(c.Conn().LocalMultiaddr()) }
-func (c *streamConn) RemoteAddr() net.Addr { return address(c.Conn().RemoteMultiaddr()) }

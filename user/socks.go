@@ -98,18 +98,8 @@ func socksRequest(ctx context.Context, conn net.Conn) (protocol.Address, error) 
 	if err := conn.SetDeadline(time.Now().Add(socksTimeout)); err != nil {
 		return dest, err
 	}
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		routine.Go("user.socks.cancel", func() {
-			defer close(done)
-			_ = conn.Close()
-		})
-	})
-	defer func() {
-		if !stop() {
-			<-done
-		}
-	}()
+	stop := routine.OnCancel(ctx, "user.socks.cancel", func() { _ = conn.Close() })
+	defer stop()
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:2]); err != nil {
 		return dest, err

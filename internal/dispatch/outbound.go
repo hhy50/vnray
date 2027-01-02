@@ -132,14 +132,8 @@ func (d *DirectOutbound) processTCP(ctx context.Context, link *Link, dest Destin
 
 	// 取消必须同时解除网络 I/O 和管道背压。
 	ctx, cancel := context.WithCancel(ctx)
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	routine.Go("core.direct.watchCancel", func() {
-		defer watcher.Done()
-		<-ctx.Done()
-		teardown()
-	})
-	defer func() { cancel(); watcher.Wait() }()
+	stopWatch := routine.OnCancel(ctx, "core.direct.watchCancel", teardown)
+	defer func() { cancel(); stopWatch() }()
 
 	// 上行泵：管道 → 目标；读到入站 FIN 时对目标 CloseWrite（发 TCP FIN），
 	// 让源站收到请求 EOF 后开始返回响应，下行方向保留。
@@ -211,46 +205,40 @@ func (d *DirectOutbound) processUDP(ctx context.Context, link *Link, dest Destin
 	defer teardown()
 
 	ctx, cancel := context.WithCancel(ctx)
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	routine.Go("core.direct.udp.watchCancel", func() {
-		defer watcher.Done()
-		<-ctx.Done()
-		teardown()
-	})
-	defer func() { cancel(); watcher.Wait() }()
+	stopWatch := routine.OnCancel(ctx, "core.direct.udp.watchCancel", teardown)
+	defer func() { cancel(); stopWatch() }()
 
 	var pumps sync.WaitGroup
 	var firstError sync.Once
 	var fail error
 	run := func(name string, pump func() error) {
-		pumps.Add(1)
-		routine.Go(name, func() {
-			defer pumps.Done()
-			defer teardown()
-			defer func() {
-				if r := recover(); r != nil {
-					firstError.Do(func() { fail = fmt.Errorf("%s: pump panicked: %v", name, r) })
+		defer teardown()
+		defer func() {
+			if r := recover(); r != nil {
+				firstError.Do(func() { fail = fmt.Errorf("%s: pump panicked: %v", name, r) })
+			}
+		}()
+		if err := pump(); err != nil {
+			firstError.Do(func() { fail = err })
+		}
+	}
+	pumps.Add(1)
+	routine.Go("core.direct.udp.up", func() {
+		defer pumps.Done()
+		run("core.direct.udp.up", func() error {
+			dc := protocol.NewDatagramConn(&linkRW{r: link.Reader, w: link.Writer})
+			for {
+				packet, rerr := dc.ReadPacket()
+				if len(packet) > 0 || rerr == nil {
+					if _, err := conn.WriteToUDP(packet, addr); err != nil {
+						return err
+					}
 				}
-			}()
-			if err := pump(); err != nil {
-				firstError.Do(func() { fail = err })
+				if rerr != nil {
+					return nil
+				}
 			}
 		})
-	}
-	run("core.direct.udp.up", func() error {
-		dc := protocol.NewDatagramConn(&linkRW{r: link.Reader, w: link.Writer})
-		for {
-			packet, rerr := dc.ReadPacket()
-			if len(packet) > 0 || rerr == nil {
-				if _, err := conn.WriteToUDP(packet, addr); err != nil {
-					return err
-				}
-			}
-			if rerr != nil {
-				return nil
-			}
-		}
 	})
 
 	run("core.direct.udp.down", func() error {

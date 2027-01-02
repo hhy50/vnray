@@ -7,6 +7,7 @@ require (
 	github.com/hashicorp/yamux v0.1.3-0.20261012062701-98ba9c9ac60f
 	github.com/libp2p/go-libp2p v0.55.0
 	github.com/multiformats/go-multiaddr v0.16.1
+	github.com/multiformats/go-multistream v0.6.1
 	github.com/nakabonne/tstorage v0.3.6
 	github.com/pion/stun/v3 v3.1.1
 	github.com/smallnest/ringbuffer v0.2.1
@@ -67,7 +68,6 @@ require (
 	github.com/multiformats/go-multibase v0.3.0 // indirect
 	github.com/multiformats/go-multicodec v0.10.0 // indirect
 	github.com/multiformats/go-multihash v0.2.3 // indirect
-	github.com/multiformats/go-multistream v0.6.1 // indirect
 	github.com/multiformats/go-varint v0.1.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect

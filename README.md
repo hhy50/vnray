@@ -106,7 +106,7 @@ OpenWrt 可使用 [`openwrt/`](openwrt/README.md) 的客户端插件（LuCI 配�
 
 ### 4. 可选的 P2P 接入
 
-`vnuser` 在本机提供 SOCKS5 CONNECT 代理。`vnserver` 通过加密控制连接验证双方身份，绑定临时 Peer ID，并授权 `vnclient` 预留 Circuit Relay v2 中转。Circuit Relay v2 仅用于 DCUtR 协商。业务流只允许 QUIC 或 TCP 直连，最多等待 6 秒，失败即关闭。每个本地连接使用独立的 yamux 流，业务数据始终在两端之间加密。
+`vnuser` 在本机提供 SOCKS5 CONNECT 代理。`vnserver` 通过加密控制连接验证双方身份，绑定临时 Peer ID，并授权 `vnclient` 预留 Circuit Relay v2 中转。Circuit Relay v2 仅用于 DCUtR 协商。业务流只允许 QUIC 或 TCP 直连，最多等待 6 秒，失败即关闭。每条 TCP 转发和每个 UDP 会话各使用一条 libp2p 原生双向流，业务层不再叠加 yamux。TCP 控制通道仍使用 yamux。会话协议升级到 /vnray/session/2.0.0，须同步更新 vnuser 和 vnclient（嵌入版为 Bridge DLL 和 Agent）。服务端撮合协议不变。
 
 请同时升级 `vnserver`、`vnclient` 和 `vnuser`。新版不兼容旧的 UDP 打洞协议。
 
@@ -179,6 +179,12 @@ STUN 与服务端登记并行，收集窗口为 2 秒。DCUtR 每轮读取最新
 - 只开放实际需要的端口，限制管理台访问来源；
 - 为用户设置合理的带宽与客户端访问范围；
 - 生产环境优先启用 VLESS TLS，妥善保管证书与密钥。
+
+## 并发实现
+
+管理台与 pprof 的 HTTP 监听器各限制为 32 条连接。名额在接受连接前获取，关闭监听器会通过 context 解除等待，已交付的连接继续由 HTTP 服务完成收尾。
+
+TCP 和 UDP 双向搬运由调用者执行下行，上行另起一个协程。纯 context 取消监听按需触发回调，退出时等待已启动的回调结束。下行复用调用者的协程身份，`routine_goroutines` 不再单独统计这些搬运路径的 `.down` 协程，流量统计保持不变。详见 [并发决策](docs/adr/0002-forwarding-goroutines.md)。
 
 ## 项目状态
 

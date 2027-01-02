@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -194,5 +195,104 @@ func TestDeviceGrantMultiplePortsAndRevocation(t *testing.T) {
 	}
 	if _, err := s.GrantDevice("test", "missing", time.Second); err == nil {
 		t.Fatal("offline client accepted")
+	}
+}
+
+func TestEmbeddedReconnectAfterBlockedForward(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	key := authkey.Generate()
+	ready := make(chan *EmbeddedSession, 2)
+	s, err := NewEmbeddedServer(EmbeddedConfig{Addr: "127.0.0.1:0", UserAddr: "127.0.0.1:0", AuthKey: key,
+		OnConnect: func(v *EmbeddedSession) error { ready <- v; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		stop, finish := context.WithTimeout(context.Background(), 4*time.Second)
+		defer finish()
+		if err := s.Stop(stop); err != nil {
+			t.Error(err)
+		}
+	}()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	target := protocol.Address{Host: "127.0.0.1", Port: uint16(ln.Addr().(*net.TCPAddr).Port)}
+	cfg := client.EmbeddedConfig{Server: s.Addr(), Key: key, Group: "amos-agent", Name: "device",
+		AllowTCP: func(h string, p int) bool { return h == target.Host && p == int(target.Port) }}
+	for attempt := range 2 {
+		done := make(chan error, 1)
+		go func() { done <- client.ServeEmbedded(ctx, cfg) }()
+		var device *EmbeddedSession
+		select {
+		case device = <-ready:
+		case err := <-done:
+			t.Fatalf("registration %d: %v", attempt, err)
+		case <-time.After(4 * time.Second):
+			t.Fatal("device did not register")
+		}
+		grant, err := s.GrantDevice(cfg.Group, cfg.Name, 10*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := userclient.DialDirect(ctx, s.UserAddr(), protocol.UserAuthRequest{Key: grant.UserKey()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer u.Close()
+		link, err := u.ForwardContext(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer link.Close()
+		server, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer server.Close()
+		writer := make(chan error, 1)
+		go func() {
+			data := make([]byte, 65536)
+			for {
+				if _, e := server.Write(data); e != nil {
+					writer <- e
+					return
+				}
+			}
+		}()
+		link.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.ReadFull(link, make([]byte, 1024)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-writer:
+			t.Fatalf("forward failed early: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if err := device.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("old session blocked ServeEmbedded and prevented reconnect")
+		}
+		select {
+		case <-writer:
+		case <-time.After(2 * time.Second):
+			t.Fatal("device socket leaked")
+		}
+		select {
+		case <-u.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("user session survived control disconnect")
+		}
 	}
 }

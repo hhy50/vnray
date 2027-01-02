@@ -27,7 +27,8 @@ import (
 )
 
 const registrationProtocol = "/vnray/registration/1.0.0"
-const dataProtocol = "/vnray/session/1.0.0"
+const sessionProtocol = "/vnray/session/2.0.0"
+const forwardProtocol = "/vnray/forward/1.0.0"
 
 // Relay 只接受已认证控制流配对的一次性节点。
 type Relay struct {

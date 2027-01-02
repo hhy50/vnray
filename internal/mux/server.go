@@ -41,11 +41,7 @@ func (s *Server) ServeContext(ctx context.Context, conn net.Conn) error {
 	ctx, cancel := context.WithCancel(ctx)
 	w := NewWriter(conn)
 	mgr := NewSessionManager(ctx)
-	var watcher sync.WaitGroup
-	watcher.Add(1)
-	routine.Go("mux.cancel", func() {
-		defer watcher.Done()
-		<-ctx.Done()
+	stopWatch := routine.OnCancel(ctx, "mux.cancel", func() {
 		_ = conn.Close()
 		mgr.closeAll()
 	})
@@ -55,7 +51,7 @@ func (s *Server) ServeContext(ctx context.Context, conn net.Conn) error {
 		_ = conn.Close()
 		mgr.closeAll()
 		wg.Wait()
-		watcher.Wait()
+		stopWatch()
 	}()
 
 	remote := conn.RemoteAddr().String()

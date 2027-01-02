@@ -51,18 +51,7 @@ func writeTunnelSuccess(stream tcp.Stream) error {
 }
 
 func watchCancellation(ctx context.Context, abort func()) func() {
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		routine.Go("client.relay.cancel", func() {
-			defer close(done)
-			abort()
-		})
-	})
-	return func() {
-		if !stop() {
-			<-done
-		}
-	}
+	return routine.OnCancel(ctx, "client.relay.cancel", abort)
 }
 
 type tunnelLink struct{ link *dispatch.Link }

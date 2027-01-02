@@ -4,8 +4,7 @@ package transport_test
 // 对比请求前后的全量 goroutine 栈，按栈特征归桶。两端（服务端与客户端代理）在同一
 // 测试进程里，桶里能看到两侧的协程；服务端侧的断言是本测试的重点：
 //
-//	请求驱动协程（tcp.stream→handleForward→ProxyBidirectional→wg.Wait）= 1
-//	双向搬运泵（pump.up / pump.down）                                  = 2
+//	请求处理协程直接执行下行泵，上行泵另起协程，共 2 个协程。
 //	yamux 会话循环（recv/send/keepalive）增量                          = 0（按会话，不按流）
 //
 // yamux 只在 OpenStream 侧有一个瞬时的 setOpenTimeout 守卫（流 ACK 后退出），
@@ -67,10 +66,19 @@ func TestUserRequestGoroutineBudget(t *testing.T) {
 	// 注意用 "ProxyBidirectional(" 精确匹配：泵协程的栈里有外层闭包
 	// ProxyBidirectional.func1，裸匹配会把泵也算进来。
 	if got := delta.count("transport.ProxyBidirectional("); got != 1 {
-		t.Errorf("server request-driver goroutines (ProxyBidirectional→wg.Wait) = %d, want 1", got)
+		t.Errorf("server request-driver goroutines (ProxyBidirectional→pipeline.run) = %d, want 1", got)
 	}
 	if got := delta.count("transport.(*pipeline).run"); got != 2 {
 		t.Errorf("server pump goroutines (pipeline.run) = %d, want 2", got)
+	}
+	inlinePumps := 0
+	for body, count := range delta {
+		if strings.Contains(body, "transport.ProxyBidirectional(") && strings.Contains(body, "transport.(*pipeline).run") {
+			inlinePumps += count
+		}
+	}
+	if inlinePumps != 1 {
+		t.Errorf("request-driver goroutines running a pump = %d, want 1", inlinePumps)
 	}
 	yamuxSessionLoops := 0
 	for _, sig := range []string{"yamux.(*Session).recv(", "yamux.(*Session).send(", "yamux.(*Session).keepalive("} {
@@ -222,9 +230,9 @@ func (d stackDelta) count(match string) int {
 func bucketOf(body string) string {
 	switch {
 	case strings.Contains(body, "transport.(*pipeline).run"):
-		return "服务端: 双向搬运泵 pump.up/pump.down"
+		return "服务端: 双向搬运泵（含请求处理协程）"
 	case strings.Contains(body, "transport.ProxyBidirectional"):
-		return "服务端: 请求驱动协程 (tcp.stream→handleForward→wg.Wait)"
+		return "服务端: 请求处理协程 (tcp.stream→handleForward)"
 	case strings.Contains(body, "yamux.(*Session).recv"),
 		strings.Contains(body, "yamux.(*Session).send"),
 		strings.Contains(body, "yamux.(*Session).keepalive"):
@@ -234,7 +242,7 @@ func bucketOf(body string) string {
 	case strings.Contains(body, "client.(*Client).handleTunnel.func"):
 		return "客户端: watchClose/tunnel.up/tunnel.down"
 	case strings.Contains(body, "client.(*Client).handleTunnel"):
-		return "客户端: 请求驱动协程 (handleTunnel→wg.Wait)"
+		return "客户端: 请求处理协程 (handleTunnel→relayStream)"
 	case strings.Contains(body, "dispatch."):
 		return "客户端: 出站分发与直连拨号"
 	case strings.Contains(body, "userclient."):
